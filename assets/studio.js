@@ -19,7 +19,7 @@ function autoWriter(task,valid=()=>true,onState=()=>{}){
 }
 
 $('#auth').onsubmit=async e=>{e.preventDefault();token=$('#token').value;try{await refresh();$('#token').value='';$('#login').hidden=true;$('#workspace').hidden=false;sections();notice('')}catch(e){notice(e.message)}};
-$('#logout').onclick=async()=>{if(!await leaveCatalog())return;resetSave();token='';db=null;$('#login').hidden=false;$('#workspace').hidden=true;content.innerHTML='';notice('Sesión cerrada')};
+$('#logout').onclick=async()=>{if(!await leaveCatalog())return;resetSave();token='';db=null;$('#login').hidden=false;$('#workspace').hidden=true;content.innerHTML='';notice('')};
 document.querySelector('header a').addEventListener('click', async event => {
  const destination = event.currentTarget.href;
  event.preventDefault();
