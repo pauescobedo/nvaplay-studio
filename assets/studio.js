@@ -174,39 +174,155 @@ async function accounts(){
  resetSave();leaveCatalog=()=>true;
  $('#sections').classList.remove('active');document.querySelectorAll('[data-category]').forEach(b=>b.classList.toggle('active',b.dataset.category==='accounts'));
  content.innerHTML='<h1>Cuentas</h1><p>Cargando usuarios…</p>';
- try{const {users}=await api(null,'/api/studio/accounts');if(category!=='accounts')return;
- content.innerHTML='<div class="toolbar"><h1>Cuentas</h1><button id="new-account">+ Nueva cuenta</button></div><div class="panel">'+(users.length?users.map(u=>'<div class="entry account-entry"><span class="profile-bubble'+(u.role==='admin'?' admin-avatar':'')+'" style="background:'+esc(({'#263b63':'#344e79','#172554':'#344e79','#795548':'#a05c32','#2563eb':'#38a5e8'})[u.color]||u.color)+'">'+esc(u.initial||u.display_name[0].toUpperCase())+'</span><div><b>'+esc(u.display_name)+'</b><br><small>@'+esc(u.username)+' · '+(u.active?'Activa':'Desactivada')+(u.role==='admin'?', administrador':'')+(u.managed?', cuenta administrada':'')+'</small></div><button data-user="'+esc(u.id)+'">Editar</button></div>').join(''):'<p>Aún no hay cuentas.</p>')+'</div>';
- const newAccount = $('#new-account');
- newAccount.insertAdjacentHTML('beforebegin','<button class="sub" id="account-permissions">Tabla de permisos</button>');
- content.querySelector('.panel').insertAdjacentHTML('beforebegin','<label class="account-search">Buscar cuentas<span class="account-search-field"><input type="search" id="account-search" placeholder="Nombre o usuario"><button type="button" class="search-clear" aria-label="Borrar búsqueda" hidden>×</button></span></label><p id="account-no-results" role="status" hidden>No hay cuentas que coincidan.</p>');
- $('#account-permissions').onclick = () => showAccountPermissions(users);
- const search = $('#account-search');
- configureAccountSearch(search, () => {
-  const query = normalizeAccountSearch(search.value.trim());
-  let matches = 0;
-  for (const button of content.querySelectorAll('[data-user]')) {
-   const visible = matchesAccount(button.account, query);
-   button.closest('.account-entry').hidden = !visible;
-   if (visible) matches++;
+ try{
+  const {users:allUsers}=await api(null,'/api/studio/accounts');
+  if(category!=='accounts')return;
+  const users=allUsers.filter(user=>!user.guest_parent_id);
+  const byId=new Map(users.map(user=>[user.id,user]));
+  let pinned=readPinnedAccounts(users);
+  let dragged=null;
+  content.innerHTML='<div class="toolbar"><h1>Cuentas</h1><button class="sub" id="account-permissions">Tabla de permisos</button><button id="new-account">+ Nueva cuenta</button></div><label class="account-search">Buscar cuentas<span class="account-search-field"><input type="search" id="account-search" placeholder="Nombre o usuario"><button type="button" class="search-clear" aria-label="Borrar búsqueda" hidden>×</button></span></label><p id="account-no-results" role="status" hidden>No hay cuentas que coincidan.</p><div class="panel" id="account-list"></div>';
+  const list=$('#account-list');
+  const search=$('#account-search');
+  const applyFilter=()=>{
+   const query=normalizeAccountSearch(search.value.trim());
+   let matches=0;
+   for(const entry of list.querySelectorAll('[data-account-id]')){
+    const visible=matchesAccount(byId.get(entry.dataset.accountId),query);
+    entry.hidden=!visible;
+    if(visible)matches++;
+   }
+   $('#account-no-results').hidden=!query||matches>0;
+  };
+  function renderAccounts(){
+   const pinnedSet=new Set(pinned);
+   const ordered=[...pinned.map(id=>byId.get(id)),...users.filter(user=>!pinnedSet.has(user.id))];
+   list.innerHTML=ordered.length?ordered.map(user=>accountRow(user,pinnedSet.has(user.id))).join(''):'<p>Aún no hay cuentas.</p>';
+   applyFilter();
   }
-  $('#account-no-results').hidden = !query || matches > 0;
- });
- newAccount.onclick=()=>editAccount({username:'',display_name:'',color:'#ffbf00',active:1,access:null});
- const usersById = new Map(users.map(user => [user.id, user]));
- content.querySelectorAll('[data-user]').forEach(button => {
-  button.account = usersById.get(button.dataset.user);
-  button.onclick = () => editAccount(button.account);
- });
- }catch(e){content.innerHTML='<h1>Cuentas</h1><p>'+esc(e.message||'No se pudo cargar')+'</p>'}
+  function savePins(){
+   try{localStorage.setItem('nva-studio:pinned-accounts',JSON.stringify(pinned))}catch{}
+   renderAccounts();
+  }
+  function movePin(id,target,after){
+   if(id===target||!pinned.includes(id)||!pinned.includes(target))return;
+   pinned=pinned.filter(item=>item!==id);
+   pinned.splice(pinned.indexOf(target)+Number(after),0,id);
+   savePins();
+  }
+  list.onclick=event=>{
+   const button=event.target.closest('button');
+   const id=button?.closest('[data-account-id]')?.dataset.accountId;
+   const user=byId.get(id);
+   if(!user)return;
+   if(button.hasAttribute('data-account-pin')){
+    pinned=pinned.includes(id)?pinned.filter(item=>item!==id):[...pinned,id];
+    savePins();
+    [...list.querySelectorAll('[data-account-pin]')].find(item=>item.closest('[data-account-id]').dataset.accountId===id)?.focus();
+   }else if(button.hasAttribute('data-user')){
+    if(user.role==='guest')void openGuestAccount(id);
+    else editAccount(user);
+   }
+  };
+  list.ondragstart=event=>{
+   const handle=event.target.closest('[data-account-drag]');
+   if(!handle){event.preventDefault();return}
+   dragged=handle.closest('[data-account-id]').dataset.accountId;
+   event.dataTransfer.effectAllowed='move';
+   event.dataTransfer.setData('text/plain',dragged);
+  };
+  list.ondragover=event=>{
+   const target=event.target.closest('[data-account-id]');
+   if(!dragged||!target||!pinned.includes(target.dataset.accountId))return;
+   event.preventDefault();
+   event.dataTransfer.dropEffect='move';
+  };
+  list.ondrop=event=>{
+   const target=event.target.closest('[data-account-id]');
+   const id=dragged;
+   dragged=null;
+   if(!id||!target||!pinned.includes(target.dataset.accountId))return;
+   event.preventDefault();
+   const bounds=target.getBoundingClientRect();
+   movePin(id,target.dataset.accountId,event.clientY>bounds.top+bounds.height/2);
+  };
+  list.ondragend=()=>{dragged=null};
+  list.onkeydown=event=>{
+   const handle=event.target.closest('[data-account-drag]');
+   if(!handle||!['ArrowUp','ArrowDown'].includes(event.key))return;
+   const id=handle.closest('[data-account-id]').dataset.accountId;
+   const down=event.key==='ArrowDown';
+   const target=pinned[pinned.indexOf(id)+(down?1:-1)];
+   event.preventDefault();
+   if(!target)return;
+   movePin(id,target,down);
+   [...list.querySelectorAll('[data-account-drag]')].find(item=>item.closest('[data-account-id]').dataset.accountId===id)?.focus();
+  };
+  configureAccountSearch(search,applyFilter);
+  $('#account-permissions').onclick=()=>showAccountPermissions(allUsers.filter(user=>user.role!=='guest'));
+  $('#new-account').onclick=()=>editAccount({username:'',display_name:'',color:'#ffbf00',active:1,access:null});
+  renderAccounts();
+ }catch(error){content.innerHTML='<h1>Cuentas</h1><p>'+esc(error.message||'No se pudo cargar')+'</p>'}
+}
+function accountRow(user,pinned){
+ const visitor=user.role==='guest';
+ const colors={'#263b63':'#344e79','#172554':'#344e79','#795548':'#a05c32','#2563eb':'#38a5e8'};
+ const color=visitor?'#fff':colors[user.color]||user.color;
+ const avatarClass='profile-bubble'+(user.role==='admin'?' admin-avatar':visitor?' visitor-avatar':'');
+ const avatarLetter=esc(user.initial||user.display_name[0].toUpperCase());
+ const pinIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 4 5 5-3 1-3 3v3l-2 2-6-6 2-2h3l3-3zM9 15l-5 5"/></svg>';
+ return `<div class="entry account-entry${pinned?' account-entry-fixed':''}" data-account-id="${esc(user.id)}">
+ ${pinned?'<button type="button" class="'+avatarClass+' account-avatar-drag" data-account-drag draggable="true" aria-label="Ordenar '+esc(accountLabel(user))+'. Usa las flechas arriba y abajo." title="Arrastra el avatar para ordenar" style="background:'+esc(color)+'">'+avatarLetter+'</button>':
+ '<span class="'+avatarClass+'" style="background:'+esc(color)+'">'+avatarLetter+'</span>'}
+ <div><b>${esc(accountLabel(user))}</b>${pinned?'<span class="account-pinned">Fijada</span>':''}<br>
+ <small>@${esc(user.username)} · ${user.active?'Activa':'Desactivada'}${user.role==='admin'?', administrador':''}${visitor?', acceso por subcuentas':user.managed?', cuenta administrada':''}</small></div>
+ <button type="button" data-user>Editar</button>
+ <button type="button" class="sub account-pin" data-account-pin aria-pressed="${pinned}" aria-label="${pinned?'Desfijar':'Fijar'} ${esc(accountLabel(user))}" title="${pinned?'Desfijar cuenta':'Fijar cuenta'}">${pinIcon}</button></div>`;
+}
+function readPinnedAccounts(users){
+ const ids=new Set(users.map(user=>user.id));
+ try{
+  const stored=JSON.parse(localStorage.getItem('nva-studio:pinned-accounts'));
+  if(Array.isArray(stored))return [...new Set(stored.filter(id=>ids.has(id)))];
+ }catch{}
+ const admins=users.filter(user=>user.role==='admin');
+ const owner=admins.find(user=>
+  normalizeAccountSearch(user.display_name).replace(/[^a-z0-9]/g,'').startsWith('pauescobedo')||
+  ['pauescobedo','pauescobedo04','pau'].includes(normalizeAccountSearch(user.username))
+ )||(admins.length===1?admins[0]:null);
+ return [...(owner?[owner.id]:[]),...users.filter(user=>user.role==='guest').map(user=>user.id)];
 }
 function normalizeAccountSearch(value) {
  return value.toLocaleLowerCase('es').normalize('NFD').replace(/\p{M}/gu, '');
 }
+function accountLabel(user) {
+ return user.display_name;
+}
 function matchesAccount(user, query) {
- return normalizeAccountSearch(user.display_name + ' @' + user.username).includes(query);
+ return normalizeAccountSearch(accountLabel(user) + ' @' + user.username).includes(query);
+}
+function permissionTitles() {
+ const active=db.titles.filter(title=>title.status!=='archived');
+ const byId=new Map(active.map(title=>[title.id,title]));
+ const grouped=new Map();
+ for(const item of db.editorialItems||[]){
+  if(!grouped.has(item.section_id))grouped.set(item.section_id,[]);
+  grouped.get(item.section_id).push(item.title_id);
+ }
+ return ['movie','series','special'].flatMap(category=>{
+  const ordered=new Set();
+  for(const section of db.editorial||[]){
+   if(section.category!==category)continue;
+   for(const id of grouped.get(section.id)||[]){
+    if(byId.get(id)?.category===category)ordered.add(id);
+   }
+  }
+  for(const title of active)if(title.category===category)ordered.add(title.id);
+  return [...ordered].map(id=>byId.get(id));
+ });
 }
 function showAccountPermissions(users) {
- const titles = db.titles.filter(title => title.status !== 'archived');
+ const titles = permissionTitles();
  const privateTitles = titles.filter(title => !title.public_playback);
  const savedAccess = users.map(user => user.access);
  const access = [...savedAccess];
@@ -233,10 +349,10 @@ function showAccountPermissions(users) {
    const selection = access[index];
    const cells = titles.map(title => {
     const checked = title.public_playback || selection == null || selection.includes(title.id);
-    const label = esc(user.display_name + ' – ' + title.title + (title.public_playback ? ' (pública)' : ''));
+    const label = esc(accountLabel(user) + ' – ' + title.title + (title.public_playback ? ' (pública)' : ''));
     return '<td><input type="checkbox" data-row="'+index+'" value="'+esc(title.id)+'" aria-label="'+label+'" '+(checked?'checked ':'')+(title.public_playback?'disabled':'')+'></td>';
    }).join('');
-   return '<tr><th scope="row">'+esc(user.display_name)+'<small>@'+esc(user.username)+(user.active?'':', desactivada')+'</small></th>'+cells+'</tr>';
+   return '<tr><th scope="row">'+esc(accountLabel(user))+'<small>@'+esc(user.username)+(user.active?'':', desactivada')+'</small></th>'+cells+'</tr>';
   }).join('') || '<tr><td colspan="'+(titles.length+1)+'">No hay cuentas que coincidan.</td></tr>';
  }
  body.onchange = event => {
@@ -268,36 +384,177 @@ function configureAccountSearch(input, update) {
   input.focus();
  };
 }
-function editAccount(u){returnScroll=window.scrollY;studioScroll();u={...u,color:({'#172554':'#344e79','#263b63':'#344e79','#795548':'#a05c32','#2563eb':'#38a5e8'})[u.color]||u.color};
- content.innerHTML='<div class="toolbar"><h1>'+(u.id?'Editar cuenta':'Nueva cuenta')+'</h1><button class="sub" id="back-account">Volver</button></div><form id="account-editor" class="account-form"><label>Nombre visible<input name="display_name" required maxlength="80" value="'+esc(u.display_name)+'"></label><label>Usuario<input name="username" required pattern="[a-zA-Z0-9_.-]{3,40}" value="'+esc(u.username)+'"></label><label>Letra del avatar<input name="initial" maxlength="1" value="'+esc(u.initial||'')+'" placeholder="Automática"></label><label>Color de perfil<select name="color">'+accountColors.map((c,i)=>'<option value="'+c+'" '+(c===u.color?'selected':'')+'>'+["Gris", "Rojo", "Marrón", "Naranja", "Rosa", "Lila", "Azul oscuro", "Azul claro", "Turquesa", "Verde oscuro", "Verde claro", "Amarillo"][i]+'</option>').join('')+'</select></label><span id="avatar-preview" class="profile-bubble'+(u.role==='admin'?' admin-avatar':'')+'" style="background:'+esc(({'#263b63':'#344e79','#172554':'#344e79','#795548':'#a05c32','#2563eb':'#38a5e8'})[u.color]||u.color)+'">'+esc(u.initial||u.display_name[0]?.toUpperCase()||'?')+'</span><label>'+(u.id?'Restablecer contraseña (opcional)':'Contraseña inicial')+'<input name="password" type="password" maxlength="128" autocomplete="new-password" '+(u.id?'':'required')+'></label><label><input name="active" type="checkbox" '+(u.active?'checked':'')+'> Cuenta activa</label><label><input name="managed" type="checkbox" '+(u.managed?'checked':'')+'> Cuenta administrada (los ajustes de la cuenta se cambian desde Studio)</label><label>Rol de la cuenta<select name="role"><option value="viewer" '+(u.role!=='admin'?'selected':'')+'>Usuario</option><option value="admin" '+(u.role==='admin'?'selected':'')+'>Administrador</option></select></label><div id="permissions"></div></form>';
- const f=$('#account-editor');studioPasswordToggle(f.querySelector('[name=password]'));const titles=db.titles.filter(t=>t.status!=='archived');const all=u.access==null;$('#permissions').innerHTML='<h2>Acceso a producciones</h2><p>Todo el catálogo será visible. Solo podrá reproducir las seleccionadas.</p><label><input type="checkbox" id="all-access" '+(all?'checked':'')+'> Acceso completo (incluye futuras producciones)</label><div id="access-list">'+['movie','series','special'].map(c=>'<fieldset><legend>'+types[c]+'</legend>'+titles.filter(t=>t.category===c).map(t=>'<label class="permission-row"><input type="checkbox" name="access" value="'+esc(t.id)+'" '+(t.public_playback?'checked disabled data-public':all||u.access.includes(t.id)?'checked':'')+'> '+esc(t.title)+(t.public_playback?' (pública)':'')+'</label>').join('')+'</fieldset>').join('')+'</div>';const fullAccess = $('#all-access');
- const accessList = $('#access-list');
- const productionOptions = [...accessList.querySelectorAll('[name=access]:not([data-public])')];
- fullAccess.addEventListener('change', () => {
-  for (const option of productionOptions) option.checked = fullAccess.checked;
- });
- accessList.addEventListener('change', () => {
-  fullAccess.checked = false;
- });
- f.oninput=()=>{$('#avatar-preview').classList.toggle('admin-avatar',f.elements.role.value==='admin');$('#avatar-preview').style.background=f.elements.color.value;$('#avatar-preview').textContent=f.elements.initial.value.toUpperCase()||f.elements.display_name.value[0]?.toUpperCase()||'?'};
-
- const makeSection=(title,description,nodes)=>{const section=document.createElement('section');section.className='panel account-setting';const heading=document.createElement('h2');heading.textContent=title;section.append(heading);if(description){const p=document.createElement('p');p.className='account-setting-description';p.textContent=description;section.append(p)}const fields=document.createElement('div');fields.className='account-setting-fields';fields.append(...nodes);section.append(fields);return section};
- const fieldFor=name=>f.elements[name].closest('label');
- const identity=makeSection('Perfil','Identidad y apariencia de la cuenta.',[fieldFor('display_name'),fieldFor('username'),fieldFor('initial'),fieldFor('color'),$('#avatar-preview')]);
- const managedField = fieldFor('managed');
- managedField.style.gridColumn = '1 / -1';
- const security=makeSection('Cuenta y seguridad','Controla el estado, rol y contraseña de la cuenta.',[fieldFor('role'),fieldFor('active'),managedField,fieldFor('password')]);
- const permissions=$('#permissions');permissions.classList.add('panel','account-setting');
- f.append(identity,security,permissions);
- const readAccount=()=>{const data=Object.fromEntries(new FormData(f));data.active=f.elements.active.checked;data.managed=f.elements.managed.checked;data.access=$('#all-access').checked?null:[...f.querySelectorAll('[name=access]:checked:not([data-public])')].map(x=>x.value).concat(titles.filter(t=>t.public_playback&&u.access?.includes(t.id)).map(t=>t.id));if(u.id)data.id=u.id;return data};
+async function openGuestAccount(groupId,tab=null) {
+ try{
+  const {users}=await api(null,'/api/studio/accounts');
+  if(category!=='accounts')return;
+  const group=users.find(user=>user.id===groupId&&user.role==='guest');
+  if(!group)throw Error('Cuenta de visitante no encontrada');
+  const context={group,children:users.filter(user=>user.guest_parent_id===groupId)};
+  const child=context.children.find(user=>user.id===tab);
+  if(tab==='new')editAccount({username:group.username,display_name:'',color:group.color,active:1,access:[],role:'viewer',guest_parent_id:group.id,managed:true},context);
+  else editAccount(child||group,context);
+ }catch(error){notice(error.message)}
+}
+function drawGuestTabs(context,selected) {
+ content.querySelector('.guest-tabs')?.remove();
+ const tabs=document.createElement('nav');
+ tabs.className='guest-tabs';
+ tabs.setAttribute('aria-label','Subcuentas de '+context.group.display_name);
+ for(const entry of [{id:null,display_name:context.group.display_name},...context.children,{id:'new',display_name:selected==='new'?'Nueva subcuenta':'+ Subcuenta'}]){
+  const button=document.createElement('button');
+  button.type='button';
+  button.className=entry.id===selected?'primary':'sub';
+  button.textContent=entry.display_name;
+  if(entry.id===selected)button.setAttribute('aria-current','page');
+  button.onclick=async()=>{if(entry.id!==selected&&await leaveCatalog())await openGuestAccount(context.group.id,entry.id)};
+  tabs.append(button);
+ }
+ content.querySelector('#account-editor').before(tabs);
+}
+function editAccount(u,context=null){
+ returnScroll=window.scrollY;
+ studioScroll();
+ u={...u,color:({'#172554':'#344e79','#263b63':'#344e79','#795548':'#a05c32','#2563eb':'#38a5e8'})[u.color]||u.color};
+ const child=!!u.guest_parent_id;
+ const titles=permissionTitles();
+ const options=[['viewer','Usuario'],['admin','Administrador']];
+ if(!u.id&&!child)options.push(['guest','Visitante']);
+ const colorNames=['Gris','Rojo','Marrón','Naranja','Rosa','Lila','Azul oscuro','Azul claro','Turquesa','Verde oscuro','Verde claro','Amarillo'];
+ content.innerHTML=`<div class="toolbar"><h1>${u.id?(child?'Editar subcuenta':'Editar cuenta'):(child?'Nueva subcuenta':'Nueva cuenta')}</h1>
+ <button type="button" class="danger" id="delete-account" ${u.id?'':'hidden'}>${child?'Eliminar subcuenta':'Eliminar cuenta'}</button>
+ <button type="button" class="sub" id="back-account">Volver</button></div>
+ <form id="account-editor" class="account-form">
+ <section id="account-profile-settings" class="panel account-setting"><h2>Perfil</h2><p>Identidad y apariencia de la cuenta.</p><div class="account-setting-fields">
+ <label>${child?'Nombre de subcuenta':'Nombre visible'}<input name="display_name" required maxlength="80" value="${esc(u.display_name)}"></label>
+ <label ${child?'hidden':''}>Usuario<input name="username" required pattern="[a-zA-Z0-9_.-]{3,40}" value="${esc(u.username)}" ${child?'readonly':''}></label>
+ <label>Letra del avatar<input name="initial" maxlength="1" value="${esc(u.initial||'')}" placeholder="Automática"></label>
+ <label>${child?'Color de la letra':'Color de perfil'}<select name="color">${accountColors.map((c,i)=>'<option value="'+c+'" '+(c===u.color?'selected':'')+'>'+colorNames[i]+'</option>').join('')}</select></label>
+ <span id="avatar-preview" class="profile-bubble"></span></div></section>
+ <section id="account-security-settings" class="panel account-setting"><h2>Cuenta y seguridad</h2><p>${child?'Estado y contraseña de la subcuenta.':'Controla el estado, rol y contraseña de la cuenta.'}</p><div class="account-setting-fields">
+ ${child?'<input type="hidden" name="role" value="viewer">':u.role==='guest'?'<input type="hidden" name="role" value="guest">':select('role','Rol de la cuenta',u.role||'viewer',options)}
+ <div class="account-state-fields">
+ <label><input name="active" type="checkbox" ${u.active?'checked':''}> Cuenta activa</label>
+ <label ${child?'hidden':''}><input name="managed" type="checkbox" ${u.managed?'checked':''}> Cuenta administrada</label></div>
+ <label>${u.id?'Restablecer contraseña (opcional)':'Contraseña inicial'}<input name="password" type="password" maxlength="128" autocomplete="new-password"></label>
+ </div></section>
+ <section class="panel account-setting" id="permissions"><h2>Acceso a producciones</h2><p>Todo el catálogo será visible. Solo podrá reproducir las seleccionadas y las públicas.</p>
+ <label><input type="checkbox" id="all-access" ${u.access==null&&!child?'checked':''}> ${child?'Seleccionar todas las producciones':'Acceso completo (incluye futuras producciones)'}</label>
+ <div id="access-list">${['movie','series','special'].map(category=>'<fieldset><legend>'+types[category]+'</legend>'+titles.filter(t=>t.category===category).map(t=>'<label class="permission-row"><input type="checkbox" name="access" value="'+esc(t.id)+'" '+(t.public_playback?'checked disabled data-public':u.access==null&&!child||u.access?.includes(t.id)?'checked':'')+'> '+esc(t.title)+(t.public_playback?' (pública)':'')+'</label>').join('')+'</fieldset>').join('')}</div>
+ </section></form>`;
+ const f=$('#account-editor');
+ const role=f.elements.role,password=f.elements.password,managed=f.elements.managed;
+ const all=$('#all-access'),accessList=$('#access-list'),permissions=$('#permissions');
+ const productionOptions=[...accessList.querySelectorAll('[name=access]:not([data-public])')];
+ const passwordLabel=password.closest('label');
+ const deleteButton=$('#delete-account');
+ studioPasswordToggle(password);
+ const group=()=>role.value==='guest';
+ const profile=$('#account-profile-settings'),security=$('#account-security-settings');
+ const activeLabel=f.elements.active.closest('label');
+ const stateFields=activeLabel.parentElement;
+ const profileFields=profile.querySelector('.account-setting-fields');
+ let normalManaged=managed.checked;
+ const update=()=>{
+  profile.querySelector('h2').textContent=group()?'Perfil y visibilidad':'Perfil';
+  profile.querySelector('p').textContent=group()?'Nombre, usuario y estado de la cuenta principal.':'Identidad y apariencia de la cuenta.';
+  security.hidden=group()&&!!u.id;
+  const activeContainer=group()?profileFields:stateFields;
+  if(activeLabel.parentElement!==activeContainer)activeContainer.prepend(activeLabel);
+  activeLabel.classList.toggle('account-active-profile',group());
+  managed.closest('label').hidden=child||group();
+  f.elements.color.closest('label').hidden=group();
+  passwordLabel.hidden=group();
+  password.disabled=group();
+  password.required=!group()&&!u.id;
+  permissions.hidden=group();
+  role.disabled=child||!!u.id&&group();
+  if(child||group()){
+   if(!managed.disabled)normalManaged=managed.checked;
+   managed.checked=true;
+   managed.disabled=true;
+  }else if(managed.disabled){
+   managed.checked=normalManaged;
+   managed.disabled=false;
+  }
+  const avatar=$('#avatar-preview');
+  avatar.classList.toggle('admin-avatar',role.value==='admin');
+  avatar.classList.toggle('visitor-avatar',group()||child);
+  avatar.style.background=group()||child?'#fff':f.elements.color.value;
+  avatar.style.color=child?f.elements.color.value:'';
+  avatar.textContent=f.elements.initial.value.toUpperCase()||f.elements.display_name.value[0]?.toUpperCase()||'?';
+ };
+ all.onchange=()=>{for(const option of productionOptions)option.checked=all.checked};
+ accessList.onchange=()=>{all.checked=child&&productionOptions.length>0&&productionOptions.every(option=>option.checked)};
+ if(child){all.checked=productionOptions.length>0&&productionOptions.every(option=>option.checked);all.disabled=!productionOptions.length}
+ role.addEventListener('change',update);
+ f.addEventListener('input',update);
+ update();
+ const readAccount=()=>{
+  const data=Object.fromEntries(new FormData(f));
+  data.role=role.value;
+  data.password=password.value;
+  data.active=f.elements.active.checked;
+  data.managed=child||group()||managed.checked;
+  data.access=group()?[]:all.checked&&!child?null:productionOptions.filter(input=>input.checked).map(input=>input.value)
+   .concat(titles.filter(t=>t.public_playback&&u.access?.includes(t.id)).map(t=>t.id));
+  if(child)data.guest_parent_id=u.guest_parent_id;
+  if(u.id)data.id=u.id;
+  return data;
+ };
  let baseline=JSON.stringify(readAccount());
- const writer=autoWriter(async()=>{const data=readAccount();if(u.id&&JSON.stringify(data)===baseline)return;await api(data,'/api/studio/accounts');if(!u.id){const {users}=await api(null,'/api/studio/accounts');u.id=users.find(x=>x.username===data.username.trim().toLowerCase())?.id;if(!u.id)throw Error('Cuenta creada; vuelve a Cuentas para continuar');content.querySelector('h1').textContent='Editar cuenta';f.elements.password.required=false;fieldFor('password').firstChild.textContent='Restablecer contraseña (opcional)'}if(f.elements.password.value===data.password)f.elements.password.value='';baseline=JSON.stringify({...data,id:u.id,password:''})},()=>{const invalid=[...f.elements].find(x=>x.willValidate&&!x.validity.valid);if(invalid){invalid.reportValidity();return 'Completa los campos obligatorios'}return true});
- f.addEventListener('input',()=>writer.changed());f.addEventListener('change',()=>writer.changed());
+ const writer=autoWriter(async()=>{
+  const data=readAccount();
+  if(u.id&&JSON.stringify(data)===baseline)return;
+  const result=await api(data,'/api/studio/accounts');
+  u.display_name=data.display_name;
+  if(!u.id){
+   u.id=result.id;
+   if(!u.id)throw Error('Cuenta creada; vuelve a Cuentas para continuar');
+   u.role=data.role;
+   content.querySelector('h1').textContent=child?'Editar subcuenta':'Editar cuenta';
+   passwordLabel.firstChild.textContent='Restablecer contraseña (opcional)';
+   deleteButton.hidden=false;
+   update();
+   if(group())drawGuestTabs({group:u,children:[]},null);
+   if(child&&context){
+    context.children.push({id:u.id,display_name:data.display_name});
+    drawGuestTabs(context,u.id);
+   }
+  }else if(group()&&context){
+   context.group.display_name=data.display_name;
+   drawGuestTabs(context,null);
+  }else if(child&&context){
+   const tab=context.children.find(entry=>entry.id===u.id);
+   if(tab&&tab.display_name!==data.display_name){tab.display_name=data.display_name;drawGuestTabs(context,u.id)}
+  }
+  if(password.value===data.password)password.value='';
+  baseline=JSON.stringify({...data,id:u.id,password:''});
+ },()=>{
+  const invalid=[...f.elements].find(input=>input.willValidate&&!input.validity.valid);
+  if(invalid){invalid.reportValidity();return 'Completa los campos obligatorios'}
+  return true;
+ });
+ f.addEventListener('input',writer.changed);
+ f.addEventListener('change',writer.changed);
  if(!u.id)writer.changed();
- f.onsubmit=e=>{e.preventDefault();void writer.flush()};
+ f.onsubmit=event=>{event.preventDefault();void writer.flush()};
  leaveCatalog=()=>writer.flush();
- $('#back-account').onclick=async()=>{if(!await leaveCatalog())return;await accounts();studioScroll(returnScroll)};
-
+ $('#back-account').onclick=async()=>{if(await leaveCatalog()){await accounts();studioScroll(returnScroll)}};
+ if(context)drawGuestTabs(context,child?u.id||'new':null);
+ deleteButton.onclick=async()=>{
+  if($('#save-now').disabled)return;
+  const message=group()?'¿Eliminar definitivamente esta cuenta de visitante y todas sus subcuentas? Se eliminarán sus sesiones, lista y progreso.':
+   '¿Eliminar definitivamente esta cuenta? Se eliminarán sus sesiones, lista y progreso.';
+  if(!confirm(message))return;
+  deleteButton.disabled=true;
+  try{
+   await api({action:'delete',id:u.id},'/api/studio/accounts');
+   if(child)await openGuestAccount(u.guest_parent_id);
+   else await accounts();
+   notice(child?'Subcuenta eliminada':'Cuenta eliminada');
+  }catch(error){notice(error.message);deleteButton.disabled=false}
+ };
 }
 
 async function liveStudio(){

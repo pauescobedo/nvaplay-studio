@@ -170,6 +170,15 @@ input:not([type=checkbox]):not([type=radio]):focus-visible,textarea:focus-visibl
 .account-search-field .search-clear{position:absolute;inset:50% 6px auto auto;transform:translateY(-50%);background:transparent;color:#ffbf00;border:0;padding:2px 8px;font-size:23px;line-height:1}
 .account-search-field .search-clear[hidden]{display:none}
 .account-entry[hidden]{display:none}
+.account-entry-fixed{background:#ffffff08}
+.account-pinned{display:inline-block;margin-left:8px;color:#ffbf00;font-size:12px}
+.account-entry .account-pin{display:grid;place-items:center;flex:none;padding:5px;margin:0}
+.account-pin svg{display:block;width:17px;height:17px}
+.account-pin[aria-pressed=true]{color:#ffbf00}
+.account-entry .account-avatar-drag{border:0;padding:0;margin:0;flex:none;cursor:grab}
+.account-entry .account-avatar-drag:active{cursor:grabbing}
+.profile-bubble.visitor-avatar{color:#15151a}
+.account-setting-fields .account-active-profile{display:flex;align-items:center;gap:10px;grid-column:1 / -1;order:1}
 .permissions-scroll{overflow-x:auto;max-width:100%;padding:0 0 4px;scrollbar-width:thin;scrollbar-color:#555761 #191b20}
 .permissions-scroll::-webkit-scrollbar{height:6px}
 .permissions-scroll::-webkit-scrollbar-thumb{background:#555761;border-radius:4px}
@@ -182,10 +191,13 @@ input:not([type=checkbox]):not([type=radio]):focus-visible,textarea:focus-visibl
 .permissions-matrix td{text-align:center}
 .permissions-matrix input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:#ffbf00}
 .permissions-matrix input[type=checkbox]:disabled{opacity:.55}
-#workspace:has(.permissions-matrix){grid-template-columns:1fr}
-#workspace:has(.permissions-matrix) aside{display:flex;flex-wrap:wrap;gap:8px;border-right:0;border-bottom:1px solid #30333b;padding:0 0 12px}
-#workspace:has(.permissions-matrix) aside button{width:auto;margin:0}
 #workspace:has(.permissions-matrix) #content{min-width:0}
+.guest-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+#delete-account[hidden],#account-editor label[hidden],#account-editor #permissions[hidden]{display:none}
+.account-setting-fields label:has(>[name=role]){align-self:start}
+.account-state-fields{display:grid;align-self:start;gap:10px}
+.account-state-fields label{display:flex;align-items:center;gap:10px}
+.account-state-fields input[type=checkbox]{width:auto;margin:0}
 .panel:has(> #episodes) > p{margin-bottom:16px}
 .panel:has(> #episodes) > #addepisode{margin-top:12px}
 .episode-fields .artwork-actions{margin-top:12px;gap:12px}
