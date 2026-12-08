@@ -105,7 +105,7 @@ function episodeRow(e={}){
  d.querySelector('.episode-upload').onclick=async ev=>{let b=ev.currentTarget,file=d.querySelector('.episode-file').files[0];if(!file)return notice('Selecciona una imagen');if(file.size>10*1024*1024)return notice('Máximo 10 MB');b.dataset.uploading='1';b.updateUpload();try{url.value=(await api(await webpUpload(file),'/api/studio/upload')).url;d.querySelector('.episode-file').value='';sync();writer.changed()}catch(e){notice(e.message)}finally{delete b.dataset.uploading;b.updateUpload()}};
  visibility()
 }
-const trailerRow=$('#trailerrow'),addTrailer=$('#addtrailer');trailerRow.innerHTML='<div class="grid panel">'+field('trailer_url','Enlace al tráiler',t.trailer_url,'text')+(t.trailer_duration_seconds?'<small>Duración real: '+Math.floor(t.trailer_duration_seconds/60)+' min '+Math.round(t.trailer_duration_seconds%60)+' s</small>':'')+'<button type="button" class="sub">Quitar tráiler</button></div>';function toggleTrailer(show){trailerRow.hidden=!show;addTrailer.hidden=show}toggleTrailer(!!t.trailer_url);addTrailer.onclick=()=>{toggleTrailer(true);f.elements.trailer_url.focus()};trailerRow.querySelector('button').onclick=()=>{f.elements.trailer_url.value='';toggleTrailer(false);writer.changed()};uniqueSources(videos).forEach(v=>videoRow(v));episodes.forEach(episodeRow);$('#addvideo').onclick=()=>{const list=$('#videos');videoRow({},list,![...list.children].some(x=>x.querySelector('[name=provider]').value==='r2'));writer.changed()};$('#addepisode').onclick=()=>{episodeRow();writer.changed()};f.querySelectorAll('[data-send]').forEach(b=>b.onclick=async()=>{let file=f.querySelector('[data-upload="'+b.dataset.send+'"]').files[0];if(!file)return notice('Selecciona una imagen');if(file.size>10*1024*1024)return notice('Máximo 10 MB');b.dataset.uploading='1';b.updateUpload();try{let result=await api(await webpUpload(file),'/api/studio/upload');f.elements[b.dataset.send].value=result.url;f.querySelector('[data-upload="'+b.dataset.send+'"]').value='';showCover();writer.changed()}catch(e){notice(e.message)}finally{delete b.dataset.uploading;b.updateUpload()}});
+const trailerRow=$('#trailerrow'),addTrailer=$('#addtrailer');trailerRow.innerHTML='<div class="grid panel">'+field('trailer_url','Enlace al tráiler',t.trailer_url,'text')+(t.trailer_duration_seconds?'<small>Duración real: '+Math.floor(t.trailer_duration_seconds/60)+' min. '+Math.round(t.trailer_duration_seconds%60)+' s</small>':'')+'<button type="button" class="sub">Quitar tráiler</button></div>';function toggleTrailer(show){trailerRow.hidden=!show;addTrailer.hidden=show}toggleTrailer(!!t.trailer_url);addTrailer.onclick=()=>{toggleTrailer(true);f.elements.trailer_url.focus()};trailerRow.querySelector('button').onclick=()=>{f.elements.trailer_url.value='';toggleTrailer(false);writer.changed()};uniqueSources(videos).forEach(v=>videoRow(v));episodes.forEach(episodeRow);$('#addvideo').onclick=()=>{const list=$('#videos');videoRow({},list,![...list.children].some(x=>x.querySelector('[name=provider]').value==='r2'));writer.changed()};$('#addepisode').onclick=()=>{episodeRow();writer.changed()};f.querySelectorAll('[data-send]').forEach(b=>b.onclick=async()=>{let file=f.querySelector('[data-upload="'+b.dataset.send+'"]').files[0];if(!file)return notice('Selecciona una imagen');if(file.size>10*1024*1024)return notice('Máximo 10 MB');b.dataset.uploading='1';b.updateUpload();try{let result=await api(await webpUpload(file),'/api/studio/upload');f.elements[b.dataset.send].value=result.url;f.querySelector('[data-upload="'+b.dataset.send+'"]').value='';showCover();writer.changed()}catch(e){notice(e.message)}finally{delete b.dataset.uploading;b.updateUpload()}});
 f.querySelectorAll('[name=intro_duration],[name=intro_start]').forEach(el=>{el.min=0;el.step='any'});
 const normalizeVideo=v=>{const url=String(v.url||'').trim();return {...v,provider:v.provider||'r2',url:v.provider==='r2'&&url&&!/^[a-z][a-z0-9+.-]*:/i.test(url)?'r2://'+url.replace(/^\/+/, ''):url}};
 const read=d=>Object.fromEntries([...d.querySelectorAll('input[name],select[name],textarea[name]')].map(el=>[el.name,el.type==='checkbox'?Number(el.checked):el.type==='number'?(el.value===''?null:Number(el.value)):el.value]));
@@ -129,7 +129,70 @@ f.addEventListener('input',e=>{if(e.target.name&&e.target.type!=='file')writer.c
 f.addEventListener('invalid',e=>{let d=e.target.closest('details');if(d)d.open=true},true);
 f.onsubmit=async e=>{e.preventDefault();writer.changed();await writer.flush()};
 $('#save-now').onclick=()=>{if(activeWriter!==writer){if(activeWriter?.dirty())return activeWriter.flush();return saveState('Todos los cambios guardados')}if(!t.id&&!writer.dirty())writer.changed();return writer.flush()};
-leaveCatalog=async()=>{if(await writer.flush()){if(editorSaved){try{await refresh();editorSaved=false}catch(e){notice('No se pudo actualizar el catálogo: '+e.message);return false}}return true;}return false};
+const accessPanel=productionAccessPanel(()=>({id:t.id,publicPlayback:f.elements.public_playback.checked}),()=>writer.flush());
+f.before(accessPanel);
+f.elements.public_playback.addEventListener('change',()=>{if(accessPanel.open)void accessPanel.load()});
+leaveCatalog=async()=>{
+ await accessPanel.pending();
+ if(await writer.flush()){
+  if(editorSaved){try{await refresh();editorSaved=false}catch(e){notice('No se pudo actualizar el catálogo: '+e.message);return false}}
+  return true;
+ }
+ return false;
+};
+}
+
+function productionAccessPanel(getProduction,saveProduction){
+ const panel=document.createElement('details');
+ panel.className='panel production-access';
+ panel.innerHTML='<summary>Acceso de usuarios</summary><p role="status"></p><div class="production-access-list"></div>';
+ const status=panel.querySelector('[role=status]'),list=panel.querySelector('.production-access-list');
+ const pending=new Set();
+ let loading=false,loadAgain=false;
+ panel.pending=()=>Promise.all(pending);
+ panel.load=async()=>{
+  if(loading){loadAgain=true;return}
+  loading=true;
+  list.inert=true;
+  try{
+   await panel.pending();
+   if(!getProduction().id){status.textContent='Guarda la producción para gestionar el acceso.';return}
+   if(!await saveProduction()){status.textContent='Guarda los cambios de la producción para gestionar el acceso.';return}
+   status.textContent='Cargando cuentas…';
+   const {users}=await api(null,'/api/studio/accounts');
+   if(!panel.isConnected)return;
+   const byId=new Map(users.map(user=>[user.id,user]));
+   const {id,publicPlayback}=getProduction();
+   const entries=users.filter(user=>user.role!=='guest');
+   list.innerHTML=entries.map(user=>{
+    const fixed=publicPlayback||user.role==='admin';
+    const checked=fixed||user.access==null||user.access.includes(id);
+    const group=byId.get(user.guest_parent_id);
+    const note=[group?.display_name,user.role==='admin'?'Administrador':'',!user.active?'Desactivada':''].filter(Boolean).join(', ');
+    return '<label class="production-access-entry"><input type="checkbox" value="'+esc(user.id)+'" '+(checked?'checked ':'')+(fixed?'disabled':'')+'><span><strong>'+esc(accountLabel(user))+'</strong>'+(note?'<small>'+esc(note)+'</small>':'')+'</span></label>';
+   }).join('');
+   status.textContent=publicPlayback?'La producción es pública.':entries.length?'':'Aún no hay cuentas.';
+  }catch(error){status.textContent=error.message}
+  finally{
+   list.inert=false;
+   loading=false;
+   if(loadAgain&&panel.isConnected){loadAgain=false;void panel.load()}
+  }
+ };
+ panel.ontoggle=()=>{if(panel.open)void panel.load()};
+ list.onchange=event=>{
+  const checkbox=event.target.closest('input[type="checkbox"]');
+  if(!checkbox||checkbox.disabled)return;
+  const allowed=checkbox.checked;
+  checkbox.disabled=true;
+  status.textContent='Guardando acceso…';
+  const request=api({action:'set-production-access',id:checkbox.value,title:getProduction().id,allowed},'/api/studio/accounts')
+   .then(()=>{status.textContent='Acceso guardado.'})
+   .catch(error=>{checkbox.checked=!allowed;status.textContent=error.message})
+   .finally(()=>{pending.delete(request);checkbox.disabled=false});
+  pending.add(request);
+ };
+ return panel;
 }
 
 function localModePanel(){
@@ -180,6 +243,13 @@ async function accounts(){
   const users=allUsers.filter(user=>!user.guest_parent_id);
   const byId=new Map(users.map(user=>[user.id,user]));
   let pinned=readPinnedAccounts(users);
+  const remaining=users.map(user=>user.id).filter(id=>!pinned.includes(id));
+  let unpinned=[];
+  try{
+   const stored=JSON.parse(localStorage.getItem('nva-studio:unpinned-accounts'));
+   if(Array.isArray(stored))unpinned=[...new Set(stored.filter(id=>remaining.includes(id)))];
+  }catch{}
+  unpinned.push(...remaining.filter(id=>!unpinned.includes(id)));
   let dragged=null;
   content.innerHTML='<div class="toolbar"><h1>Cuentas</h1><button class="sub" id="account-permissions">Tabla de permisos</button><button id="new-account">+ Nueva cuenta</button></div><label class="account-search">Buscar cuentas<span class="account-search-field"><input type="search" id="account-search" placeholder="Nombre o usuario"><button type="button" class="search-clear" aria-label="Borrar búsqueda" hidden>×</button></span></label><p id="account-no-results" role="status" hidden>No hay cuentas que coincidan.</p><div class="panel" id="account-list"></div>';
   const list=$('#account-list');
@@ -196,19 +266,24 @@ async function accounts(){
   };
   function renderAccounts(){
    const pinnedSet=new Set(pinned);
-   const ordered=[...pinned.map(id=>byId.get(id)),...users.filter(user=>!pinnedSet.has(user.id))];
+   const ordered=[...pinned,...unpinned].map(id=>byId.get(id));
    list.innerHTML=ordered.length?ordered.map(user=>accountRow(user,pinnedSet.has(user.id))).join(''):'<p>Aún no hay cuentas.</p>';
    applyFilter();
   }
-  function savePins(){
-   try{localStorage.setItem('nva-studio:pinned-accounts',JSON.stringify(pinned))}catch{}
+  function saveOrder(){
+   try{
+    localStorage.setItem('nva-studio:pinned-accounts',JSON.stringify(pinned));
+    localStorage.setItem('nva-studio:unpinned-accounts',JSON.stringify(unpinned));
+   }catch{}
    renderAccounts();
   }
-  function movePin(id,target,after){
-   if(id===target||!pinned.includes(id)||!pinned.includes(target))return;
-   pinned=pinned.filter(item=>item!==id);
-   pinned.splice(pinned.indexOf(target)+Number(after),0,id);
-   savePins();
+  const accountGroup=id=>pinned.includes(id)?pinned:unpinned;
+  function moveAccount(id,target,after){
+   const order=accountGroup(id);
+   if(id===target||!order.includes(id)||!order.includes(target))return;
+   order.splice(order.indexOf(id),1);
+   order.splice(order.indexOf(target)+Number(after),0,id);
+   saveOrder();
   }
   list.onclick=event=>{
    const button=event.target.closest('button');
@@ -216,8 +291,10 @@ async function accounts(){
    const user=byId.get(id);
    if(!user)return;
    if(button.hasAttribute('data-account-pin')){
-    pinned=pinned.includes(id)?pinned.filter(item=>item!==id):[...pinned,id];
-    savePins();
+    const from=accountGroup(id),to=from===pinned?unpinned:pinned;
+    from.splice(from.indexOf(id),1);
+    to.push(id);
+    saveOrder();
     [...list.querySelectorAll('[data-account-pin]')].find(item=>item.closest('[data-account-id]').dataset.accountId===id)?.focus();
    }else if(button.hasAttribute('data-user')){
     if(user.role==='guest')void openGuestAccount(id);
@@ -226,14 +303,14 @@ async function accounts(){
   };
   list.ondragstart=event=>{
    const handle=event.target.closest('[data-account-drag]');
-   if(!handle){event.preventDefault();return}
+   if(!handle||event.target.closest('button')){event.preventDefault();return}
    dragged=handle.closest('[data-account-id]').dataset.accountId;
    event.dataTransfer.effectAllowed='move';
    event.dataTransfer.setData('text/plain',dragged);
   };
   list.ondragover=event=>{
    const target=event.target.closest('[data-account-id]');
-   if(!dragged||!target||!pinned.includes(target.dataset.accountId))return;
+   if(!dragged||!target||!accountGroup(dragged).includes(target.dataset.accountId))return;
    event.preventDefault();
    event.dataTransfer.dropEffect='move';
   };
@@ -241,21 +318,22 @@ async function accounts(){
    const target=event.target.closest('[data-account-id]');
    const id=dragged;
    dragged=null;
-   if(!id||!target||!pinned.includes(target.dataset.accountId))return;
+   if(!id||!target||!accountGroup(id).includes(target.dataset.accountId))return;
    event.preventDefault();
    const bounds=target.getBoundingClientRect();
-   movePin(id,target.dataset.accountId,event.clientY>bounds.top+bounds.height/2);
+   moveAccount(id,target.dataset.accountId,event.clientY>bounds.top+bounds.height/2);
   };
   list.ondragend=()=>{dragged=null};
   list.onkeydown=event=>{
    const handle=event.target.closest('[data-account-drag]');
-   if(!handle||!['ArrowUp','ArrowDown'].includes(event.key))return;
+   if(!handle||event.target!==handle||!['ArrowUp','ArrowDown'].includes(event.key))return;
    const id=handle.closest('[data-account-id]').dataset.accountId;
    const down=event.key==='ArrowDown';
-   const target=pinned[pinned.indexOf(id)+(down?1:-1)];
+   const order=accountGroup(id);
+   const target=order[order.indexOf(id)+(down?1:-1)];
    event.preventDefault();
    if(!target)return;
-   movePin(id,target,down);
+   moveAccount(id,target,down);
    [...list.querySelectorAll('[data-account-drag]')].find(item=>item.closest('[data-account-id]').dataset.accountId===id)?.focus();
   };
   configureAccountSearch(search,applyFilter);
@@ -271,13 +349,12 @@ function accountRow(user,pinned){
  const avatarClass='profile-bubble'+(user.role==='admin'?' admin-avatar':visitor?' visitor-avatar':'');
  const avatarLetter=esc(user.initial||user.display_name[0].toUpperCase());
  const pinIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 4 5 5-3 1-3 3v3l-2 2-6-6 2-2h3l3-3zM9 15l-5 5"/></svg>';
- return `<div class="entry account-entry${pinned?' account-entry-fixed':''}" data-account-id="${esc(user.id)}">
- ${pinned?'<button type="button" class="'+avatarClass+' account-avatar-drag" data-account-drag draggable="true" aria-label="Ordenar '+esc(accountLabel(user))+'. Usa las flechas arriba y abajo." title="Arrastra el avatar para ordenar" style="background:'+esc(color)+'">'+avatarLetter+'</button>':
- '<span class="'+avatarClass+'" style="background:'+esc(color)+'">'+avatarLetter+'</span>'}
- <div><b>${esc(accountLabel(user))}</b>${pinned?'<span class="account-pinned">Fijada</span>':''}<br>
+ return `<div class="entry account-entry" data-account-id="${esc(user.id)}" data-account-drag draggable="true" tabindex="0" aria-label="${pinned?'Cuenta fijada. ':''}Arrastra la fila o usa las flechas para ordenar." >
+ <span class="${avatarClass}" style="background:${esc(color)}">${avatarLetter}</span>
+ <div><b>${esc(accountLabel(user))}</b><br>
  <small>@${esc(user.username)} · ${user.active?'Activa':'Desactivada'}${user.role==='admin'?', administrador':''}${visitor?', acceso por subcuentas':user.managed?', cuenta administrada':''}</small></div>
- <button type="button" data-user>Editar</button>
- <button type="button" class="sub account-pin" data-account-pin aria-pressed="${pinned}" aria-label="${pinned?'Desfijar':'Fijar'} ${esc(accountLabel(user))}" title="${pinned?'Desfijar cuenta':'Fijar cuenta'}">${pinIcon}</button></div>`;
+ <button type="button" class="account-pin" data-account-pin aria-pressed="${pinned}" aria-label="${pinned?'Desfijar':'Fijar'} ${esc(accountLabel(user))}" title="${pinned?'Desfijar cuenta':'Fijar cuenta'}">${pinIcon}</button>
+ <button type="button" data-user>Editar</button></div>`;
 }
 function readPinnedAccounts(users){
  const ids=new Set(users.map(user=>user.id));
@@ -348,9 +425,10 @@ function showAccountPermissions(users) {
    if (!matchesAccount(user,query)) return '';
    const selection = access[index];
    const cells = titles.map(title => {
-    const checked = title.public_playback || selection == null || selection.includes(title.id);
+    const fixed=title.public_playback||user.role==='admin';
+    const checked = fixed || selection == null || selection.includes(title.id);
     const label = esc(accountLabel(user) + ' – ' + title.title + (title.public_playback ? ' (pública)' : ''));
-    return '<td><input type="checkbox" data-row="'+index+'" value="'+esc(title.id)+'" aria-label="'+label+'" '+(checked?'checked ':'')+(title.public_playback?'disabled':'')+'></td>';
+    return '<td><input type="checkbox" data-row="'+index+'" value="'+esc(title.id)+'" aria-label="'+label+'" '+(checked?'checked ':'')+(fixed?'disabled':'')+'></td>';
    }).join('');
    return '<tr><th scope="row">'+esc(accountLabel(user))+'<small>@'+esc(user.username)+(user.active?'':', desactivada')+'</small></th>'+cells+'</tr>';
   }).join('') || '<tr><td colspan="'+(titles.length+1)+'">No hay cuentas que coincidan.</td></tr>';
@@ -454,8 +532,20 @@ function editAccount(u,context=null){
  const activeLabel=f.elements.active.closest('label');
  const stateFields=activeLabel.parentElement;
  const profileFields=profile.querySelector('.account-setting-fields');
- let normalManaged=managed.checked;
+ let normalManaged=managed.checked, permissionsBeforeAdmin=null;
  const update=()=>{
+  const admin=!child&&role.value==='admin';
+  if(admin&&!permissionsBeforeAdmin){
+   permissionsBeforeAdmin={all:all.checked,options:productionOptions.map(option=>option.checked)};
+   all.checked=true;
+   productionOptions.forEach(option=>{option.checked=true});
+  }else if(!admin&&permissionsBeforeAdmin){
+   all.checked=permissionsBeforeAdmin.all;
+   productionOptions.forEach((option,index)=>{option.checked=permissionsBeforeAdmin.options[index]});
+   permissionsBeforeAdmin=null;
+  }
+  all.disabled=admin||child&&!productionOptions.length;
+  productionOptions.forEach(option=>{option.disabled=admin});
   profile.querySelector('h2').textContent=group()?'Perfil y visibilidad':'Perfil';
   profile.querySelector('p').textContent=group()?'Nombre, usuario y estado de la cuenta principal.':'Identidad y apariencia de la cuenta.';
   security.hidden=group()&&!!u.id;
@@ -496,7 +586,7 @@ function editAccount(u,context=null){
   data.password=password.value;
   data.active=f.elements.active.checked;
   data.managed=child||group()||managed.checked;
-  data.access=group()?[]:all.checked&&!child?null:productionOptions.filter(input=>input.checked).map(input=>input.value)
+  data.access=group()?[]:role.value==='admin'||all.checked&&!child?null:productionOptions.filter(input=>input.checked).map(input=>input.value)
    .concat(titles.filter(t=>t.public_playback&&u.access?.includes(t.id)).map(t=>t.id));
   if(child)data.guest_parent_id=u.guest_parent_id;
   if(u.id)data.id=u.id;
@@ -577,10 +667,10 @@ async function liveStudio(){
  function picker(section){const box=make('div','live-picker','<select aria-label="Tipo de producción"><option value="movie">Películas</option><option value="series">Series</option><option value="special">Especiales</option></select><select aria-label="Producción"></select><select aria-label="Episodio" hidden></select>');const [cat,title,ep]=box.querySelectorAll('select');const add=button('+ Añadir','primary',()=>{const t=titles.find(t=>t.id===title.value);if(!t)return;const episodes=db.episodes.filter(e=>e.title_id===t.id&&e.status==='published');const selected=ep.value==='all'?episodes:ep.value&&ep.value!=='full'?[episodes.find(e=>e.id===ep.value)].filter(Boolean):[null];for(const e of selected)section.items.push({title:t.id,episode:e?.id||null,label:t.title+(e?' · '+studioEpisodeLabel(e):''),seconds:db.videos.find(v=>(e?v.episode_id===e.id:v.title_id===t.id)&&v.duration_seconds)?.duration_seconds||secondsFor(e?e.duration:t.duration)||120,provisional:!db.videos.some(v=>(e?v.episode_id===e.id:v.title_id===t.id)&&v.duration_seconds)});changed()});box.append(add);
  function updateEpisodes(){const t=titles.find(t=>t.id===title.value);const eps=t?db.episodes.filter(e=>e.title_id===t.id&&e.status==='published'):[];ep.hidden=!eps.length;ep.innerHTML=eps.length?'<option value="">Selecciona episodio</option><option value="all">Todos los episodios</option>'+(db.videos.some(v=>v.title_id===t.id)?'<option value="full">Producción completa</option>':'')+eps.map(e=>'<option value="'+esc(e.id)+'">'+esc(studioEpisodeLabel(e))+'</option>').join(''):'';add.disabled=!t||!!eps.length}
  cat.onchange=()=>{title.innerHTML=options(titles.filter(t=>t.category===cat.value),'Selecciona producción');updateEpisodes()};title.onchange=updateEpisodes;ep.onchange=()=>{add.disabled=!ep.value};cat.onchange();return box}
- function draw(){content.innerHTML='<div class="page-title"><div><h1>'+ico('live')+' NVA Live</h1><p>Canal 24 horas. Bloques en bucle con pausas automáticas de tráileres.</p></div></div><div class="panel live-summary"></div><div id="live-items"></div>';const summary=$('.live-summary');const items=blocks.flatMap(b=>b.sections.filter(s=>s.kind!=="ads").flatMap(s=>s.items));summary.append(make('strong','',items.length+' emisiones · '+Math.floor(items.reduce((a,r)=>a+r.seconds,0)/60)+' min por ciclo'),toggle('Mezclar bloques en cada ciclo',random,v=>random=v),button('+ Nuevo bloque','primary',()=>{blocks.push({name:'Nuevo bloque',random:false,sections:[]});changed()}));
+ function draw(){content.innerHTML='<div class="page-title"><div><h1>'+ico('live')+' NVA Live</h1><p>Canal 24 horas. Bloques en bucle con pausas automáticas de tráileres.</p></div></div><div class="panel live-summary"></div><div id="live-items"></div>';const summary=$('.live-summary');const items=blocks.flatMap(b=>b.sections.filter(s=>s.kind!=="ads").flatMap(s=>s.items));summary.append(make('strong','',items.length+' emisiones · '+Math.floor(items.reduce((a,r)=>a+r.seconds,0)/60)+' min. por ciclo'),toggle('Mezclar bloques en cada ciclo',random,v=>random=v),button('+ Nuevo bloque','primary',()=>{blocks.push({name:'Nuevo bloque',random:false,sections:[]});changed()}));
  blocks.forEach((block,i)=>{const card=make('section','live-block');card.append(heading(block,blocks,i,()=>{if(confirm('¿Eliminar este bloque y sus subsecciones de la parrilla?')){blocks.splice(i,1);changed()}}),toggle('Mezclar subsecciones',block.random,v=>block.random=v));
  block.sections.forEach((section,j)=>{const sub=make('div','live-subblock');sub.append(heading(section,block.sections,j,()=>{if(confirm('¿Eliminar esta subsección de la parrilla?')){block.sections.splice(j,1);changed()}}));const controls=make('div','live-subcontrols','<select aria-label="Tipo de subsección"><option value="content">Programación</option><option value="ads">Publicidad</option></select>');const type=controls.firstChild;type.value=section.kind;type.onchange=()=>{section.kind=type.value;changed()};if(section.kind!=="ads")controls.append(toggle('Mezclar producciones',section.random,v=>section.random=v));sub.append(controls);
- if(section.kind==="ads"){sub.append(make("p","catalog-empty","Pausa automática: hasta tres tráileres y cuenta atrás hasta completar unos tres minutos."));}else{section.items.forEach((r,k)=>{const el=make('div','catalog-production live-studio-row','<span class="drag-handle" draggable="true">'+ico('grip')+'</span><div class="production-name"><strong>'+esc(r.label)+'</strong><small>Duración (segundos)</small></div><input type="number" min="1" max="86400" step="0.001" aria-label="Duración en segundos" value="'+r.seconds+'">');el.querySelector('input').oninput=e=>{r.seconds=Number(e.target.value);writer.changed()};el.append(orderArrows(section.items,k,changed),button('Quitar','danger',()=>{section.items.splice(k,1);changed()}));drag(el,section.items,k);sub.append(el)});sub.append(picker(section));}card.append(sub)});
+ if(section.kind==="ads"){sub.append(make("p","catalog-empty","Pausa automática: dos tráileres cuando haya disponibles y cuenta atrás hasta completar tres minutos."));}else{section.items.forEach((r,k)=>{const el=make('div','catalog-production live-studio-row','<span class="drag-handle" draggable="true">'+ico('grip')+'</span><div class="production-name"><strong>'+esc(r.label)+'</strong><small>Duración (segundos)</small></div><input type="number" min="1" max="86400" step="0.001" aria-label="Duración en segundos" value="'+r.seconds+'">');el.querySelector('input').oninput=e=>{r.seconds=Number(e.target.value);writer.changed()};el.append(orderArrows(section.items,k,changed),button('Quitar','danger',()=>{section.items.splice(k,1);changed()}));drag(el,section.items,k);sub.append(el)});sub.append(picker(section));}card.append(sub)});
  card.append(button('+ Nueva subsección','sub',()=>{block.sections.push({name:'Nueva subsección',kind:'content',random:true,items:[]});changed()}));$('#live-items').append(card)});if(!blocks.length)$('#live-items').append(make('p','catalog-empty','Crea un bloque para empezar a programar.'));
  }
 
