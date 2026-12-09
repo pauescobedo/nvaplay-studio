@@ -513,7 +513,8 @@ function editAccount(u,context=null){
  ${child?'<input type="hidden" name="role" value="viewer">':u.role==='guest'?'<input type="hidden" name="role" value="guest">':select('role','Rol de la cuenta',u.role||'viewer',options)}
  <div class="account-state-fields">
  <label><input name="active" type="checkbox" ${u.active?'checked':''}> Cuenta activa</label>
- <label ${child?'hidden':''}><input name="managed" type="checkbox" ${u.managed?'checked':''}> Cuenta administrada</label></div>
+ <label ${child?'hidden':''}><input name="managed" type="checkbox" ${u.managed?'checked':''}> Cuenta administrada</label>
+ <label ${child?'hidden':''}><input name="script_access" type="checkbox" ${u.script_access?'checked':''}> Acceso a NVA Script</label></div>
  <label>${u.id?'Restablecer contraseña (opcional)':'Contraseña inicial'}<input name="password" type="password" maxlength="128" autocomplete="new-password"></label>
  </div></section>
  <section class="panel account-setting" id="permissions"><h2>Acceso a producciones</h2><p>Todo el catálogo será visible. Solo podrá reproducir las seleccionadas y las públicas.</p>
@@ -521,7 +522,7 @@ function editAccount(u,context=null){
  <div id="access-list">${['movie','series','special'].map(category=>'<fieldset><legend>'+types[category]+'</legend>'+titles.filter(t=>t.category===category).map(t=>'<label class="permission-row"><input type="checkbox" name="access" value="'+esc(t.id)+'" '+(t.public_playback?'checked disabled data-public':u.access==null&&!child||u.access?.includes(t.id)?'checked':'')+'> '+esc(t.title)+(t.public_playback?' (pública)':'')+'</label>').join('')+'</fieldset>').join('')}</div>
  </section></form>`;
  const f=$('#account-editor');
- const role=f.elements.role,password=f.elements.password,managed=f.elements.managed;
+ const role=f.elements.role,password=f.elements.password,managed=f.elements.managed,scriptAccess=f.elements.script_access;
  const all=$('#all-access'),accessList=$('#access-list'),permissions=$('#permissions');
  const productionOptions=[...accessList.querySelectorAll('[name=access]:not([data-public])')];
  const passwordLabel=password.closest('label');
@@ -553,6 +554,8 @@ function editAccount(u,context=null){
   if(activeLabel.parentElement!==activeContainer)activeContainer.prepend(activeLabel);
   activeLabel.classList.toggle('account-active-profile',group());
   managed.closest('label').hidden=child||group();
+  scriptAccess.closest('label').hidden=child||group();
+  scriptAccess.disabled=child||group();
   f.elements.color.closest('label').hidden=group();
   passwordLabel.hidden=group();
   password.disabled=group();
@@ -586,6 +589,7 @@ function editAccount(u,context=null){
   data.password=password.value;
   data.active=f.elements.active.checked;
   data.managed=child||group()||managed.checked;
+  if(!scriptAccess.disabled)data.script_access=scriptAccess.checked;
   data.access=group()?[]:role.value==='admin'||all.checked&&!child?null:productionOptions.filter(input=>input.checked).map(input=>input.value)
    .concat(titles.filter(t=>t.public_playback&&u.access?.includes(t.id)).map(t=>t.id));
   if(child)data.guest_parent_id=u.guest_parent_id;
@@ -596,7 +600,9 @@ function editAccount(u,context=null){
  const writer=autoWriter(async()=>{
   const data=readAccount();
   if(u.id&&JSON.stringify(data)===baseline)return;
-  const result=await api(data,'/api/studio/accounts');
+  const payload={...data};
+  if(u.id&&data.script_access===JSON.parse(baseline).script_access)delete payload.script_access;
+  const result=await api(payload,'/api/studio/accounts');
   u.display_name=data.display_name;
   if(!u.id){
    u.id=result.id;
