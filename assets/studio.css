@@ -209,11 +209,15 @@ input:not([type=checkbox]):not([type=radio]):focus-visible,textarea:focus-visibl
 .publication-fields[hidden]{display:none}
 @media(max-width:550px){.publication-settings{grid-template-columns:minmax(0,1fr)}}
 
-.production-access{margin:0 0 20px}
 .production-access>summary{cursor:pointer;font-size:20px;font-weight:700}
-.production-access p[role="status"]:empty{display:none}
-.production-access-list{display:grid;gap:22px;margin-top:16px}
-.production-access-list h3{margin:0 0 6px;font-size:16px}
+#editor .production-access-status:empty{display:none}
+.production-access-body{display:grid;gap:12px;margin-top:14px}
+.production-access-toolbar{display:flex;justify-content:flex-end}
+.production-access-toolbar:not(:has(>button:not([hidden]))){display:none}
+.production-access-list,.production-access-candidates{display:grid}
+.production-access-picker{min-width:0;padding:14px;border:1px solid var(--studio-border);border-radius:8px;background:#17191e}
+.production-access-picker .account-search{margin:0 0 10px}
+.production-access-candidates{max-height:300px;overflow:auto}
 .production-access-entry{gap:14px;padding:12px 8px;flex-wrap:wrap}
 .production-access-entry>div{overflow-wrap:anywhere;flex-basis:100px}
 .production-access-entry small{color:var(--muted)}

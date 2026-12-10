@@ -130,7 +130,7 @@ f.addEventListener('invalid',e=>{let d=e.target.closest('details');if(d)d.open=t
 f.onsubmit=async e=>{e.preventDefault();writer.changed();await writer.flush()};
 $('#save-now').onclick=()=>{if(activeWriter!==writer){if(activeWriter?.dirty())return activeWriter.flush();return saveState('Todos los cambios guardados')}if(!t.id&&!writer.dirty())writer.changed();return writer.flush()};
 const accessPanel=productionAccessPanel(()=>({id:t.id,publicPlayback:f.elements.public_playback.checked}),()=>writer.flush());
-f.before(accessPanel);
+f.elements.backdrop.closest('.panel').before(accessPanel);
 f.elements.public_playback.addEventListener('change',()=>{if(accessPanel.open)void accessPanel.load()});
 leaveCatalog=async()=>{
  await accessPanel.pending();
@@ -145,11 +145,20 @@ leaveCatalog=async()=>{
 function productionAccessPanel(getProduction,saveProduction){
  const panel=document.createElement('details');
  panel.className='panel production-access';
- panel.innerHTML='<summary>Acceso de usuarios</summary><p role="status"></p><div class="production-access-list"></div>';
- const status=panel.querySelector('[role=status]'),list=panel.querySelector('.production-access-list');
+ panel.innerHTML='<summary>Acceso de usuarios</summary><p class="production-access-status" role="status"></p>'+
+  '<div class="production-access-body"><div class="production-access-toolbar"><button type="button" class="sub" data-access-picker-toggle aria-expanded="false" aria-controls="production-access-picker" hidden>'+
+  ico('plus')+'Añadir cuentas</button></div><div class="production-access-list"></div>'+
+  '<section class="production-access-picker" id="production-access-picker" aria-label="Añadir cuentas" hidden>'+
+  '<label class="account-search">Buscar cuentas<span class="account-search-field"><input type="search" placeholder="Nombre o usuario"><button type="button" class="search-clear" aria-label="Borrar búsqueda" hidden>×</button></span></label>'+
+  '<div class="production-access-candidates"></div></section></div>';
+ const status=panel.querySelector('[role=status]'),body=panel.querySelector('.production-access-body');
+ const list=panel.querySelector('.production-access-list'),picker=panel.querySelector('.production-access-picker');
+ const candidates=picker.querySelector('.production-access-candidates'),search=picker.querySelector('input');
+ const toggle=panel.querySelector('[data-access-picker-toggle]');
  const pending=new Map();
  let users=new Map(),production,loading=false,loadAgain=false;
  const hasAccess=user=>production.publicPlayback||user.role==='admin'||user.access==null||user.access.includes(production.id);
+ const editableUsers=()=>[...users.values()].filter(user=>user.role!=='guest');
  const accountAccessRow=user=>{
   const allowed=hasAccess(user);
   const automatic=production.publicPlayback?'Producción pública':user.role==='admin'?'Acceso por rol':'';
@@ -160,21 +169,42 @@ function productionAccessPanel(getProduction,saveProduction){
     '<button type="button" class="sub" data-access-user="'+esc(user.id)+'" aria-label="'+
     label+' a '+esc(accountLabel(user))+'" '+(pending.has(user.id)?'disabled':'')+'>'+label+'</button>')+'</div>';
  };
- function renderAccess(focusUser){
-  const focused=list.contains(document.activeElement)?document.activeElement.dataset.accessUser:focusUser;
-  const entries=[...users.values()].filter(user=>user.role!=='guest');
-  const group=(title,rows,empty)=>'<section><h3>'+title+'</h3>'+
-   (rows.length?rows.map(accountAccessRow).join(''):'<p class="production-access-empty">'+empty+'</p>')+'</section>';
-  if(!entries.length){list.innerHTML='<p class="production-access-empty">Aún no hay cuentas.</p>';return}
-  list.innerHTML=group('Con permiso',entries.filter(hasAccess),'Todavía no hay cuentas con permiso.')+
-   (production.publicPlayback?'':group('Sin permiso',entries.filter(user=>!hasAccess(user)),'Todas las cuentas tienen permiso.'));
-  if(focused)[...list.querySelectorAll('[data-access-user]')].find(button=>button.dataset.accessUser===focused)?.focus({preventScroll:true});
+ const empty=message=>'<p class="production-access-empty">'+message+'</p>';
+ function renderCandidates(){
+  if(!production||picker.hidden)return;
+  const query=normalizeAccountSearch(search.value.trim());
+  const available=editableUsers().filter(user=>!hasAccess(user));
+  const results=available.filter(user=>matchesAccount(user,query)||
+   normalizeAccountSearch(users.get(user.guest_parent_id)?.display_name||'').includes(query));
+  candidates.innerHTML=results.length?results.map(accountAccessRow).join(''):
+   empty(available.length?'No hay cuentas que coincidan.':'Todas las cuentas tienen permiso.');
+ }
+ function setPickerOpen(open){
+  picker.hidden=!open;
+  toggle.setAttribute('aria-expanded',String(open));
+  if(open){renderCandidates();search.focus()}
+ }
+ toggle.onclick=()=>{if(!loading&&production)setPickerOpen(picker.hidden)};
+ configureAccountSearch(search,renderCandidates);
+ search.addEventListener('keydown',event=>{if(event.key==='Enter')event.preventDefault()});
+ picker.addEventListener('keydown',event=>{
+  if(event.key!=='Escape')return;
+  event.preventDefault();
+  setPickerOpen(false);
+  toggle.focus();
+ });
+ function renderAccess(){
+  const entries=editableUsers().filter(hasAccess);
+  list.innerHTML=entries.length?entries.map(accountAccessRow).join(''):empty('Todavía no hay cuentas con permiso.');
+  toggle.hidden=production.publicPlayback;
+  if(production.publicPlayback)setPickerOpen(false);
+  renderCandidates();
  }
  panel.pending=()=>Promise.all(pending.values());
  panel.load=async()=>{
   if(loading){loadAgain=true;return}
   loading=true;
-  list.inert=true;
+  body.inert=true;
   try{
    await panel.pending();
    list.replaceChildren();
@@ -189,13 +219,14 @@ function productionAccessPanel(getProduction,saveProduction){
    status.textContent=production.publicPlayback?'La producción es pública.':'';
   }catch(error){status.textContent=error.message}
   finally{
-   list.inert=false;
+   if(!list.childElementCount){toggle.hidden=true;setPickerOpen(false)}
+   body.inert=false;
    loading=false;
    if(loadAgain&&panel.isConnected){loadAgain=false;void panel.load()}
   }
  };
- panel.ontoggle=()=>{if(panel.open)void panel.load()};
- list.onclick=event=>{
+ panel.ontoggle=()=>{if(panel.open)void panel.load();else setPickerOpen(false)};
+ body.onclick=event=>{
   const button=event.target.closest('[data-access-user]');
   if(!button||button.disabled||loading)return;
   const user=users.get(button.dataset.accessUser);
@@ -210,9 +241,16 @@ function productionAccessPanel(getProduction,saveProduction){
    .finally(()=>{
     pending.delete(user.id);
     button.disabled=false;
-    const lostFocus=hadFocus&&document.activeElement===document.body;
-    if(saved||!button.isConnected)renderAccess(lostFocus?user.id:null);
-    else if(lostFocus)button.focus({preventScroll:true});
+    const restoreFocus=hadFocus&&(document.activeElement===button||document.activeElement===document.body);
+    const current=document.activeElement.closest('[data-access-user]');
+    if(saved||!button.isConnected)renderAccess();
+    if(current&&current!==button&&!current.isConnected){
+     [...body.querySelectorAll('[data-access-user]')].find(item=>item.dataset.accessUser===current.dataset.accessUser)?.focus({preventScroll:true});
+    }else if(restoreFocus){
+     const replacement=button.isConnected?button:allowed&&!picker.hidden
+      ?candidates.querySelector('[data-access-user]:not(:disabled)')||search:toggle;
+     replacement.focus({preventScroll:true});
+    }
    });
   pending.set(user.id,request);
  };
