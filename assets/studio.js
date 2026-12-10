@@ -147,31 +147,46 @@ function productionAccessPanel(getProduction,saveProduction){
  panel.className='panel production-access';
  panel.innerHTML='<summary>Acceso de usuarios</summary><p role="status"></p><div class="production-access-list"></div>';
  const status=panel.querySelector('[role=status]'),list=panel.querySelector('.production-access-list');
- const pending=new Set();
- let loading=false,loadAgain=false;
- panel.pending=()=>Promise.all(pending);
+ const pending=new Map();
+ let users=new Map(),production,loading=false,loadAgain=false;
+ const hasAccess=user=>production.publicPlayback||user.role==='admin'||user.access==null||user.access.includes(production.id);
+ const accountAccessRow=user=>{
+  const allowed=hasAccess(user);
+  const automatic=production.publicPlayback?'Producción pública':user.role==='admin'?'Acceso por rol':'';
+  const label=allowed?'Quitar acceso':'Añadir acceso';
+  const context=users.get(user.guest_parent_id)?.display_name;
+  return '<div class="entry account-entry production-access-entry">'+accountIdentity(user,context)+
+   (automatic?'<small class="production-access-automatic">'+automatic+'</small>':
+    '<button type="button" class="sub" data-access-user="'+esc(user.id)+'" aria-label="'+
+    label+' a '+esc(accountLabel(user))+'" '+(pending.has(user.id)?'disabled':'')+'>'+label+'</button>')+'</div>';
+ };
+ function renderAccess(focusUser){
+  const focused=list.contains(document.activeElement)?document.activeElement.dataset.accessUser:focusUser;
+  const entries=[...users.values()].filter(user=>user.role!=='guest');
+  const group=(title,rows,empty)=>'<section><h3>'+title+'</h3>'+
+   (rows.length?rows.map(accountAccessRow).join(''):'<p class="production-access-empty">'+empty+'</p>')+'</section>';
+  if(!entries.length){list.innerHTML='<p class="production-access-empty">Aún no hay cuentas.</p>';return}
+  list.innerHTML=group('Con permiso',entries.filter(hasAccess),'Todavía no hay cuentas con permiso.')+
+   (production.publicPlayback?'':group('Sin permiso',entries.filter(user=>!hasAccess(user)),'Todas las cuentas tienen permiso.'));
+  if(focused)[...list.querySelectorAll('[data-access-user]')].find(button=>button.dataset.accessUser===focused)?.focus({preventScroll:true});
+ }
+ panel.pending=()=>Promise.all(pending.values());
  panel.load=async()=>{
   if(loading){loadAgain=true;return}
   loading=true;
   list.inert=true;
   try{
    await panel.pending();
+   list.replaceChildren();
    if(!getProduction().id){status.textContent='Guarda la producción para gestionar el acceso.';return}
    if(!await saveProduction()){status.textContent='Guarda los cambios de la producción para gestionar el acceso.';return}
    status.textContent='Cargando cuentas…';
-   const {users}=await api(null,'/api/studio/accounts');
+   const data=await api(null,'/api/studio/accounts');
    if(!panel.isConnected)return;
-   const byId=new Map(users.map(user=>[user.id,user]));
-   const {id,publicPlayback}=getProduction();
-   const entries=users.filter(user=>user.role!=='guest');
-   list.innerHTML=entries.map(user=>{
-    const fixed=publicPlayback||user.role==='admin';
-    const checked=fixed||user.access==null||user.access.includes(id);
-    const group=byId.get(user.guest_parent_id);
-    const note=[group?.display_name,user.role==='admin'?'Administrador':'',!user.active?'Desactivada':''].filter(Boolean).join(', ');
-    return '<label class="production-access-entry"><input type="checkbox" value="'+esc(user.id)+'" '+(checked?'checked ':'')+(fixed?'disabled':'')+'><span><strong>'+esc(accountLabel(user))+'</strong>'+(note?'<small>'+esc(note)+'</small>':'')+'</span></label>';
-   }).join('');
-   status.textContent=publicPlayback?'La producción es pública.':entries.length?'':'Aún no hay cuentas.';
+   users=new Map(data.users.map(user=>[user.id,user]));
+   production=getProduction();
+   renderAccess();
+   status.textContent=production.publicPlayback?'La producción es pública.':'';
   }catch(error){status.textContent=error.message}
   finally{
    list.inert=false;
@@ -180,17 +195,26 @@ function productionAccessPanel(getProduction,saveProduction){
   }
  };
  panel.ontoggle=()=>{if(panel.open)void panel.load()};
- list.onchange=event=>{
-  const checkbox=event.target.closest('input[type="checkbox"]');
-  if(!checkbox||checkbox.disabled)return;
-  const allowed=checkbox.checked;
-  checkbox.disabled=true;
+ list.onclick=event=>{
+  const button=event.target.closest('[data-access-user]');
+  if(!button||button.disabled||loading)return;
+  const user=users.get(button.dataset.accessUser);
+  const allowed=!hasAccess(user);
+  const hadFocus=document.activeElement===button;
+  button.disabled=true;
   status.textContent='Guardando acceso…';
-  const request=api({action:'set-production-access',id:checkbox.value,title:getProduction().id,allowed},'/api/studio/accounts')
-   .then(()=>{status.textContent='Acceso guardado.'})
-   .catch(error=>{checkbox.checked=!allowed;status.textContent=error.message})
-   .finally(()=>{pending.delete(request);checkbox.disabled=false});
-  pending.add(request);
+  let saved=false;
+  const request=api({action:'set-production-access',id:user.id,title:production.id,allowed},'/api/studio/accounts')
+   .then(({access})=>{user.access=access;saved=true;status.textContent='Acceso guardado.'})
+   .catch(error=>{status.textContent=error.message})
+   .finally(()=>{
+    pending.delete(user.id);
+    button.disabled=false;
+    const lostFocus=hadFocus&&document.activeElement===document.body;
+    if(saved||!button.isConnected)renderAccess(lostFocus?user.id:null);
+    else if(lostFocus)button.focus({preventScroll:true});
+   });
+  pending.set(user.id,request);
  };
  return panel;
 }
@@ -342,17 +366,21 @@ async function accounts(){
   renderAccounts();
  }catch(error){content.innerHTML='<h1>Cuentas</h1><p>'+esc(error.message||'No se pudo cargar')+'</p>'}
 }
-function accountRow(user,pinned){
+function accountIdentity(user,groupName){
  const visitor=user.role==='guest';
  const colors={'#263b63':'#344e79','#172554':'#344e79','#795548':'#a05c32','#2563eb':'#38a5e8'};
- const color=visitor?'#fff':colors[user.color]||user.color;
- const avatarClass='profile-bubble'+(user.role==='admin'?' admin-avatar':visitor?' visitor-avatar':'');
+ const color=colors[user.color]||user.color;
+ const avatarClass='profile-bubble'+(user.role==='admin'?' admin-avatar':visitor||groupName?' visitor-avatar':'');
  const avatarLetter=esc(user.initial||user.display_name[0].toUpperCase());
- const pinIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 4 5 5-3 1-3 3v3l-2 2-6-6 2-2h3l3-3zM9 15l-5 5"/></svg>';
- return `<div class="entry account-entry" data-account-id="${esc(user.id)}" data-account-drag draggable="true" tabindex="0" aria-label="${pinned?'Cuenta fijada. ':''}Arrastra la fila o usa las flechas para ordenar." >
- <span class="${avatarClass}" style="background:${esc(color)}">${avatarLetter}</span>
+ const style='background:'+esc(visitor||groupName?'#fff':color)+(groupName?';color:'+esc(color):'');
+ return `<span class="${avatarClass}" style="${style}">${avatarLetter}</span>
  <div><b>${esc(accountLabel(user))}</b><br>
- <small>@${esc(user.username)} · ${user.active?'Activa':'Desactivada'}${user.role==='admin'?', administrador':''}${visitor?', acceso por subcuentas':user.managed?', cuenta administrada':''}</small></div>
+ <small>@${esc(user.username)} · ${user.active?'Activa':'Desactivada'}${user.role==='admin'?', administrador':''}${visitor?', acceso por subcuentas':user.managed?', cuenta administrada':''}${groupName?', '+esc(groupName):''}</small></div>`;
+}
+function accountRow(user,pinned){
+ const pinIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 4 5 5-3 1-3 3v3l-2 2-6-6 2-2h3l3-3zM9 15l-5 5"/></svg>';
+ return `<div class="entry account-entry" data-account-id="${esc(user.id)}" data-account-drag draggable="true" tabindex="0" aria-label="${pinned?'Cuenta fijada. ':''}Arrastra la fila o usa las flechas para ordenar.">
+ ${accountIdentity(user)}
  <button type="button" class="account-pin" data-account-pin aria-pressed="${pinned}" aria-label="${pinned?'Desfijar':'Fijar'} ${esc(accountLabel(user))}" title="${pinned?'Desfijar cuenta':'Fijar cuenta'}">${pinIcon}</button>
  <button type="button" data-user>Editar</button></div>`;
 }
