@@ -129,7 +129,7 @@ f.addEventListener('input',e=>{if(e.target.name&&e.target.type!=='file')writer.c
 f.addEventListener('invalid',e=>{let d=e.target.closest('details');if(d)d.open=true},true);
 f.onsubmit=async e=>{e.preventDefault();writer.changed();await writer.flush()};
 $('#save-now').onclick=()=>{if(activeWriter!==writer){if(activeWriter?.dirty())return activeWriter.flush();return saveState('Todos los cambios guardados')}if(!t.id&&!writer.dirty())writer.changed();return writer.flush()};
-const accessPanel=productionAccessPanel(()=>({id:t.id,publicPlayback:f.elements.public_playback.checked}),()=>writer.flush());
+const accessPanel=productionAccessPanel(()=>({id:t.id,publicPlayback:f.elements.public_playback.checked,hasChanges:writer.dirty()}),()=>writer.flush());
 f.elements.backdrop.closest('.panel').before(accessPanel);
 f.elements.public_playback.addEventListener('change',()=>{if(accessPanel.open)void accessPanel.load()});
 leaveCatalog=async()=>{
@@ -147,24 +147,26 @@ function productionAccessPanel(getProduction,saveProduction){
  panel.className='panel production-access';
  panel.innerHTML='<summary>Acceso de usuarios</summary><p class="production-access-status" role="status"></p>'+
   '<div class="production-access-body"><div class="production-access-toolbar"><button type="button" class="sub" data-access-picker-toggle aria-expanded="false" aria-controls="production-access-picker" hidden>'+
-  ico('plus')+'Añadir cuentas</button></div><div class="production-access-list"></div>'+
+  ico('plus')+'Añadir cuentas</button></div>'+
   '<section class="production-access-picker" id="production-access-picker" aria-label="Añadir cuentas" hidden>'+
   '<label class="account-search">Buscar cuentas<span class="account-search-field"><input type="search" placeholder="Nombre o usuario"><button type="button" class="search-clear" aria-label="Borrar búsqueda" hidden>×</button></span></label>'+
-  '<div class="production-access-candidates"></div></section></div>';
+  '<div class="production-access-candidates"></div></section><div class="production-access-list"></div></div>';
  const status=panel.querySelector('[role=status]'),body=panel.querySelector('.production-access-body');
  const list=panel.querySelector('.production-access-list'),picker=panel.querySelector('.production-access-picker');
  const candidates=picker.querySelector('.production-access-candidates'),search=picker.querySelector('input');
  const toggle=panel.querySelector('[data-access-picker-toggle]');
  const pending=new Map();
- let users=new Map(),production,loading=false,loadAgain=false;
+ let users=new Map(),pinnedRanks=new Map(),production,loading=false,loadAgain=false;
  const hasAccess=user=>production.publicPlayback||user.role==='admin'||user.access==null||user.access.includes(production.id);
- const editableUsers=()=>[...users.values()].filter(user=>user.role!=='guest');
+ const editableUsers=()=>[...users.values()].filter(user=>user.role!=='guest')
+  .sort((a,b)=>(pinnedRanks.get(a.id)??users.size)-(pinnedRanks.get(b.id)??users.size));
  const accountAccessRow=user=>{
   const allowed=hasAccess(user);
   const automatic=production.publicPlayback?'Producción pública':user.role==='admin'?'Acceso por rol':'';
   const label=allowed?'Quitar acceso':'Añadir acceso';
   const context=users.get(user.guest_parent_id)?.display_name;
-  return '<div class="entry account-entry production-access-entry">'+accountIdentity(user,context)+
+  const pin=pinnedRanks.has(user.id)?'<span class="production-access-pin" role="img" aria-label="Cuenta fijada" title="Cuenta fijada">'+accountPinIcon+'</span>':'';
+  return '<div class="entry account-entry production-access-entry">'+accountIdentity(user,context)+pin+
    (automatic?'<small class="production-access-automatic">'+automatic+'</small>':
     '<button type="button" class="sub" data-access-user="'+esc(user.id)+'" aria-label="'+
     label+' a '+esc(accountLabel(user))+'" '+(pending.has(user.id)?'disabled':'')+'>'+label+'</button>')+'</div>';
@@ -205,15 +207,20 @@ function productionAccessPanel(getProduction,saveProduction){
   if(loading){loadAgain=true;return}
   loading=true;
   body.inert=true;
+  if(!pending.size)status.textContent='Cargando cuentas…';
   try{
    await panel.pending();
    list.replaceChildren();
-   if(!getProduction().id){status.textContent='Guarda la producción para gestionar el acceso.';return}
+   const draft=getProduction();
+   if(!draft.id){status.textContent='Guarda la producción para gestionar el acceso.';return}
+   if(draft.hasChanges)status.textContent='Guardando los ajustes de la producción…';
    if(!await saveProduction()){status.textContent='Guarda los cambios de la producción para gestionar el acceso.';return}
    status.textContent='Cargando cuentas…';
    const data=await api(null,'/api/studio/accounts');
    if(!panel.isConnected)return;
    users=new Map(data.users.map(user=>[user.id,user]));
+   pinnedRanks=new Map(readPinnedAccounts(data.users.filter(user=>!user.guest_parent_id))
+    .map((id,index)=>[id,index]));
    production=getProduction();
    renderAccess();
    status.textContent=production.publicPlayback?'La producción es pública.':'';
@@ -415,11 +422,11 @@ function accountIdentity(user,groupName){
  <div><b>${esc(accountLabel(user))}</b><br>
  <small>@${esc(user.username)} · ${user.active?'Activa':'Desactivada'}${user.role==='admin'?', administrador':''}${visitor?', acceso por subcuentas':user.managed?', cuenta administrada':''}${groupName?', '+esc(groupName):''}</small></div>`;
 }
+const accountPinIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 4 5 5-3 1-3 3v3l-2 2-6-6 2-2h3l3-3zM9 15l-5 5"/></svg>';
 function accountRow(user,pinned){
- const pinIcon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 4 5 5-3 1-3 3v3l-2 2-6-6 2-2h3l3-3zM9 15l-5 5"/></svg>';
  return `<div class="entry account-entry" data-account-id="${esc(user.id)}" data-account-drag draggable="true" tabindex="0" aria-label="${pinned?'Cuenta fijada. ':''}Arrastra la fila o usa las flechas para ordenar.">
  ${accountIdentity(user)}
- <button type="button" class="account-pin" data-account-pin aria-pressed="${pinned}" aria-label="${pinned?'Desfijar':'Fijar'} ${esc(accountLabel(user))}" title="${pinned?'Desfijar cuenta':'Fijar cuenta'}">${pinIcon}</button>
+ <button type="button" class="account-pin" data-account-pin aria-pressed="${pinned}" aria-label="${pinned?'Desfijar':'Fijar'} ${esc(accountLabel(user))}" title="${pinned?'Desfijar cuenta':'Fijar cuenta'}">${accountPinIcon}</button>
  <button type="button" data-user>Editar</button></div>`;
 }
 function readPinnedAccounts(users){

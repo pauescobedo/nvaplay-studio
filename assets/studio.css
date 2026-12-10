@@ -221,6 +221,8 @@ input:not([type=checkbox]):not([type=radio]):focus-visible,textarea:focus-visibl
 .production-access-entry{gap:14px;padding:12px 8px;flex-wrap:wrap}
 .production-access-entry>div{overflow-wrap:anywhere;flex-basis:100px}
 .production-access-entry small{color:var(--muted)}
+.production-access-pin{display:grid;place-items:center;flex:none;color:var(--yellow)}
+.production-access-pin svg{width:17px;height:17px;fill:currentColor}
 .production-access-entry .production-access-automatic{margin-left:auto;text-align:right}
 .production-access-empty{margin:0;color:var(--muted)}
 .studio-play-link{display:inline-flex;align-items:center;gap:5px;margin-left:auto}
