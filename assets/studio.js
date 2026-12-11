@@ -29,7 +29,7 @@ function legacyCatalog(){let active=db.titles.filter(t=>category==='archived'?t.
 const localDate=x=>x?new Date(Date.parse(x)-new Date(x).getTimezoneOffset()*60000).toISOString().slice(0,16):'';
 function orderArrows(items,index,changed){const wrap=document.createElement('span');wrap.className='order-arrows';for(const [delta,label,path] of [[-1,'Subir','m6 15 6-6 6 6'],[1,'Bajar','m6 9 6 6 6-6']]){const b=document.createElement('button');b.type='button';b.className='sub order-arrow';b.title=label;b.setAttribute('aria-label',label);b.disabled=index+delta<0||index+delta>=items.length;b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';b.onclick=()=>{if(b.disabled)return;const [item]=items.splice(index,1);items.splice(index+delta,0,item);changed()};wrap.append(b)}return wrap}
 const icons={live:'<rect x="3" y="7" width="18" height="14" rx="2"/><path d="m8 3 4 4 4-4"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',movie:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M7 5l4 5m4-5 4 5"/>',series:'<rect x="5" y="7" width="16" height="13" rx="2"/><path d="M17 4H5a2 2 0 0 0-2 2v11M11 11l5 3-5 3z"/>',special:'<path d="M9 18V5l12-2v13M9 18a3 2 0 1 1-6 0 3 2 0 1 1 6 0M21 16a3 2 0 1 1-6 0 3 2 0 1 1 6 0"/>',accounts:'<circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',home:'<path d="m3 10 9-7 9 7v10h-6v-7H9v7H3z"/>',edit:'<path d="m4 16-1 5 5-1L20 8l-4-4zM14 6l4 4"/>',grip:'<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" stroke-width="3"/>',plus:'<path d="M12 5v14M5 12h14"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/>',tags:'<path d="M3 3h8l10 10-8 8L3 11zM7 7h.01"/>',logout:'<path d="M10 3H4v18h6M12 12h9m-3-3 3 3-3 3"/>',up:'<path d="m5 15 7-7 7 7"/>',down:'<path d="m5 9 7 7 7-7"/>'};
-Object.assign(icons,{upload:'<path d="M12 16V3m-5 5 5-5 5 5M4 16v4h16v-4"/>',image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-5 4 4 4-5 5 6"/>',remove:'<path d="M5 12h14"/>'});
+Object.assign(icons,{send:'<path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/>',list:'<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>',table:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M10 9v11M3 14h18"/>',upload:'<path d="M12 16V3m-5 5 5-5 5 5M4 16v4h16v-4"/>',image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-5 4 4 4-5 5 6"/>',remove:'<path d="M5 12h14"/>'});
 const ico=k=>'<svg class="studio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(icons[k]||'')+'</svg>';
 document.querySelectorAll('[data-category]').forEach(b=>b.innerHTML=ico(b.dataset.category==='archived'?'trash':b.dataset.category)+'<span>'+types[b.dataset.category]+'</span>');
 [['sections','home','Inicio'],['logout','logout','Cerrar sesión']].forEach(([id,k,label])=>$('#'+id).innerHTML=ico(k)+'<span>'+label+'</span>');
@@ -309,18 +309,10 @@ async function accounts(){
  try{
   const {users:allUsers}=await api(null,'/api/studio/accounts');
   if(category!=='accounts')return;
-  const users=allUsers.filter(user=>!user.guest_parent_id);
-  const byId=new Map(users.map(user=>[user.id,user]));
-  let pinned=readPinnedAccounts(users);
-  const remaining=users.map(user=>user.id).filter(id=>!pinned.includes(id));
-  let unpinned=[];
-  try{
-   const stored=JSON.parse(localStorage.getItem('nva-studio:unpinned-accounts'));
-   if(Array.isArray(stored))unpinned=[...new Set(stored.filter(id=>remaining.includes(id)))];
-  }catch{}
-  unpinned.push(...remaining.filter(id=>!unpinned.includes(id)));
-  let dragged=null;
-  content.innerHTML='<div class="toolbar"><h1>Cuentas</h1><button class="sub" id="account-permissions">Tabla de permisos</button><button id="new-account">+ Nueva cuenta</button></div><label class="account-search">Buscar cuentas<span class="account-search-field"><input type="search" id="account-search" placeholder="Nombre o usuario"><button type="button" class="search-clear" aria-label="Borrar búsqueda" hidden>×</button></span></label><p id="account-no-results" role="status" hidden>No hay cuentas que coincidan.</p><div class="panel" id="account-list"></div>';
+  const byId=new Map(allUsers.filter(user=>!user.guest_parent_id).map(user=>[user.id,user]));
+  const order=accountOrder(allUsers);
+  const {pinned,unpinned}=order;
+  content.innerHTML=accountToolbar('list')+'<label class="account-search">Buscar cuentas<span class="account-search-field"><input type="search" id="account-search" placeholder="Nombre o usuario"><button type="button" class="search-clear" aria-label="Borrar búsqueda" hidden>×</button></span></label><p id="account-no-results" role="status" hidden>No hay cuentas que coincidan.</p><div class="panel" id="account-list"></div>';
   const list=$('#account-list');
   const search=$('#account-search');
   const applyFilter=()=>{
@@ -335,24 +327,9 @@ async function accounts(){
   };
   function renderAccounts(){
    const pinnedSet=new Set(pinned);
-   const ordered=[...pinned,...unpinned].map(id=>byId.get(id));
+   const ordered=order.ids().filter(id=>byId.has(id)).map(id=>byId.get(id));
    list.innerHTML=ordered.length?ordered.map(user=>accountRow(user,pinnedSet.has(user.id))).join(''):'<p>Aún no hay cuentas.</p>';
    applyFilter();
-  }
-  function saveOrder(){
-   try{
-    localStorage.setItem('nva-studio:pinned-accounts',JSON.stringify(pinned));
-    localStorage.setItem('nva-studio:unpinned-accounts',JSON.stringify(unpinned));
-   }catch{}
-   renderAccounts();
-  }
-  const accountGroup=id=>pinned.includes(id)?pinned:unpinned;
-  function moveAccount(id,target,after){
-   const order=accountGroup(id);
-   if(id===target||!order.includes(id)||!order.includes(target))return;
-   order.splice(order.indexOf(id),1);
-   order.splice(order.indexOf(target)+Number(after),0,id);
-   saveOrder();
   }
   list.onclick=event=>{
    const button=event.target.closest('button');
@@ -360,56 +337,327 @@ async function accounts(){
    const user=byId.get(id);
    if(!user)return;
    if(button.hasAttribute('data-account-pin')){
-    const from=accountGroup(id),to=from===pinned?unpinned:pinned;
+    const from=order.group(id),to=from===pinned?unpinned:pinned;
     from.splice(from.indexOf(id),1);
     to.push(id);
-    saveOrder();
+    order.save();
+    renderAccounts();
     [...list.querySelectorAll('[data-account-pin]')].find(item=>item.closest('[data-account-id]').dataset.accountId===id)?.focus();
    }else if(button.hasAttribute('data-user')){
     if(user.role==='guest')void openGuestAccount(id);
     else editAccount(user);
    }
   };
-  list.ondragstart=event=>{
-   const handle=event.target.closest('[data-account-drag]');
-   if(!handle||event.target.closest('button')){event.preventDefault();return}
-   dragged=handle.closest('[data-account-id]').dataset.accountId;
-   event.dataTransfer.effectAllowed='move';
-   event.dataTransfer.setData('text/plain',dragged);
-  };
-  list.ondragover=event=>{
-   const target=event.target.closest('[data-account-id]');
-   if(!dragged||!target||!accountGroup(dragged).includes(target.dataset.accountId))return;
-   event.preventDefault();
-   event.dataTransfer.dropEffect='move';
-  };
-  list.ondrop=event=>{
-   const target=event.target.closest('[data-account-id]');
-   const id=dragged;
-   dragged=null;
-   if(!id||!target||!accountGroup(id).includes(target.dataset.accountId))return;
-   event.preventDefault();
-   const bounds=target.getBoundingClientRect();
-   moveAccount(id,target.dataset.accountId,event.clientY>bounds.top+bounds.height/2);
-  };
-  list.ondragend=()=>{dragged=null};
-  list.onkeydown=event=>{
-   const handle=event.target.closest('[data-account-drag]');
-   if(!handle||event.target!==handle||!['ArrowUp','ArrowDown'].includes(event.key))return;
-   const id=handle.closest('[data-account-id]').dataset.accountId;
-   const down=event.key==='ArrowDown';
-   const order=accountGroup(id);
-   const target=order[order.indexOf(id)+(down?1:-1)];
-   event.preventDefault();
-   if(!target)return;
-   moveAccount(id,target,down);
-   [...list.querySelectorAll('[data-account-drag]')].find(item=>item.closest('[data-account-id]').dataset.accountId===id)?.focus();
-  };
+  bindAccountOrdering(list,order,renderAccounts);
   configureAccountSearch(search,applyFilter);
-  $('#account-permissions').onclick=()=>showAccountPermissions(allUsers.filter(user=>user.role!=='guest'));
+  bindAccountViews('list',()=>showAccountPermissions(allUsers,order));
+  $('#send-notification').onclick=()=>openNotificationComposer(allUsers,pinned);
+  $('#active-notifications').onclick=openActiveNotifications;
   $('#new-account').onclick=()=>editAccount({username:'',display_name:'',color:'#ffbf00',active:1,access:null});
   renderAccounts();
  }catch(error){content.innerHTML='<h1>Cuentas</h1><p>'+esc(error.message||'No se pudo cargar')+'</p>'}
+}
+function accountToolbar(view){
+ return `<div class="toolbar account-toolbar"><div class="accounts-heading"><h1>Cuentas</h1>
+  <details class="account-view"><summary aria-label="Cambiar vista de Cuentas" title="Cambiar vista">${ico('down')}</summary>
+   <div class="account-view-options">
+    <button type="button" class="sub" data-account-view="list" aria-pressed="${view==='list'}">${ico('list')}Lista</button>
+    <button type="button" class="sub" data-account-view="table" aria-pressed="${view==='table'}">${ico('table')}Tabla</button>
+   </div>
+  </details></div>
+  <div class="account-notification-tools">
+   <button type="button" class="sub" id="send-notification">${ico('send')}Enviar notificación</button>
+   <button type="button" class="sub" id="active-notifications"><svg class="studio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16v12H4zM3 4h18v4H3zM10 12h4"/></svg>Mensajes activos</button>
+  </div>
+  ${view==='list'?'<button type="button" id="new-account">+ Nueva cuenta</button>':''}</div>`;
+}
+function bindAccountViews(view,change){
+ const picker=content.querySelector('.account-view');
+ picker.onclick=async event=>{
+  const button=event.target.closest('[data-account-view]');
+  if(!button)return;
+  picker.open=false;
+  if(button.dataset.accountView!==view&&await leaveCatalog()){
+   await change();
+   content.querySelector('.account-view summary')?.focus({preventScroll:true});
+  }
+ };
+ picker.onkeydown=event=>{
+  if(event.key!=='Escape'||!picker.open)return;
+  event.preventDefault();
+  picker.open=false;
+  picker.querySelector('summary').focus();
+ };
+}
+function accountOrder(users){
+ const pinned=readPinnedAccounts(users.filter(user=>!user.guest_parent_id));
+ const remaining=users.map(user=>user.id).filter(id=>!pinned.includes(id));
+ let stored=[];
+ try{stored=JSON.parse(localStorage.getItem('nva-studio:unpinned-accounts'))}catch{}
+ const unpinned=Array.isArray(stored)?[...new Set(stored.filter(id=>remaining.includes(id)))]:[];
+ unpinned.push(...remaining.filter(id=>!unpinned.includes(id)));
+ return {
+  pinned,unpinned,
+  ids:()=>[...pinned,...unpinned],
+  group:id=>pinned.includes(id)?pinned:unpinned,
+  save(){
+   try{
+    localStorage.setItem('nva-studio:pinned-accounts',JSON.stringify(pinned));
+    localStorage.setItem('nva-studio:unpinned-accounts',JSON.stringify(unpinned));
+   }catch{}
+  }
+ };
+}
+function bindAccountOrdering(container,order,render){
+ const accountId=element=>element?.closest('[data-account-id]')?.dataset.accountId;
+ let dragged=null;
+ function move(id,target,after){
+  const group=order.group(id);
+  if(id===target||!group.includes(id)||!group.includes(target))return;
+  group.splice(group.indexOf(id),1);
+  group.splice(group.indexOf(target)+Number(after),0,id);
+  order.save();
+  render();
+ }
+ container.ondragstart=event=>{
+  const handle=event.target.closest('[data-account-drag]');
+  if(!handle||event.target.closest('button,input')){event.preventDefault();return}
+  dragged=accountId(handle);
+  event.dataTransfer.effectAllowed='move';
+  event.dataTransfer.setData('text/plain',dragged);
+ };
+ container.ondragover=event=>{
+  if(!dragged||!order.group(dragged).includes(accountId(event.target)))return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect='move';
+ };
+ container.ondrop=event=>{
+  const target=event.target.closest('[data-account-id]');
+  const id=dragged;
+  dragged=null;
+  if(!id||!order.group(id).includes(accountId(target)))return;
+  event.preventDefault();
+  const bounds=target.getBoundingClientRect();
+  move(id,accountId(target),event.clientY>bounds.top+bounds.height/2);
+ };
+ container.ondragend=()=>{dragged=null};
+ function moveOne(handle,down){
+  const id=accountId(handle);
+  const visible=[...container.querySelectorAll('[data-account-drag]')].filter(item=>!item.closest('[hidden]')&&order.group(id).includes(accountId(item)));
+  const target=visible[visible.indexOf(handle)+(down?1:-1)];
+  if(!target)return;
+  move(id,accountId(target),down);
+  const replacement=[...container.querySelectorAll('[data-account-drag]')].find(item=>accountId(item)===id);
+  replacement?.focus({preventScroll:true});
+ }
+ container.onkeydown=event=>{
+  if(!event.target.matches('[data-account-drag]')||!['ArrowUp','ArrowDown'].includes(event.key))return;
+  event.preventDefault();
+  moveOne(event.target,event.key==='ArrowDown');
+ };
+}
+const notificationPages=new Map([['#/','Inicio'],['#/peliculas','Películas'],['#/series','Series'],['#/especiales','Especiales']]);
+function notificationDestinationName(url){
+ if(!url)return '';
+ const titleId=/^#\/titulo\/([a-z0-9-]+)$/.exec(url)?.[1];
+ if(titleId)return db.titles.find(title=>title.id===titleId)?.title||titleId;
+ if(url.startsWith('#/'))return notificationPages.get(url)||url;
+ try{return new URL(url).hostname}catch{return url}
+}
+function openActiveNotifications(){
+ const dialog=document.createElement('dialog');
+ dialog.className='studio-active-notifications';
+ dialog.setAttribute('aria-labelledby','active-notifications-title');
+ dialog.innerHTML=`<div class="studio-active-notifications-heading"><h2 id="active-notifications-title">Mensajes activos</h2>
+  <button type="button" class="sub" data-close autofocus>Cerrar</button></div><p role="status">Cargando mensajes…</p>
+  <button type="button" class="sub" data-retry hidden>Reintentar</button><ul></ul>`;
+ document.body.append(dialog);
+ const list=dialog.querySelector('ul'),status=dialog.querySelector('[role="status"]');
+ const close=dialog.querySelector('[data-close]'),retry=dialog.querySelector('[data-retry]');
+ let items=[],selected=null,withdrawing=false;
+ const dateFormat=new Intl.DateTimeFormat('es-ES',{dateStyle:'medium',timeStyle:'short'});
+ function render(){
+  list.innerHTML=items.map(item=>{
+   const confirming=selected===item.id;
+   const date=Date.parse(item.created_at.replace(' ','T')+'Z');
+   const audience=item.recipients===1?'Pendiente de leer en 1 cuenta':`Pendiente de leer en ${item.recipients} cuentas`;
+   const destination=notificationDestinationName(item.url);
+   return `<li data-message="${esc(item.id)}"><strong>${esc(item.title)}</strong><small>${audience}${Number.isFinite(date)?' · '+esc(dateFormat.format(date)):''}</small>
+    <p>${esc(item.message)}</p>${destination?`<small>Destino: ${esc(destination)}</small>`:''}
+    ${confirming?`<div class="studio-notice-confirm"><p>¿Retirar este mensaje de las bandejas donde aún no se ha leído?</p>
+     <div><button type="button" class="sub" data-message-action="cancel">Cancelar</button>
+     <button type="button" data-message-action="withdraw">Retirar mensaje</button></div></div>`:
+     `<button type="button" class="sub studio-notice-remove" data-message-action="confirm">${ico('trash')}Retirar mensaje</button>`}</li>`;
+  }).join('');
+ }
+ async function load(){
+  retry.hidden=true;
+  status.textContent='Cargando mensajes…';
+  try{
+   const {notifications}=await api(null,'/api/studio/notifications');
+   if(!dialog.isConnected)return;
+   items=notifications;
+   status.textContent=items.length?'':'No hay mensajes activos.';
+   render();
+  }catch(error){status.textContent=error.message||'No se pudieron cargar los mensajes.';retry.hidden=false}
+ }
+ list.onclick=async event=>{
+  const button=event.target.closest('[data-message-action]');
+  if(!button||withdrawing)return;
+  const id=button.closest('[data-message]').dataset.message,action=button.dataset.messageAction;
+  if(action==='confirm'||action==='cancel'){
+   selected=action==='confirm'?id:null;
+   status.textContent='';
+   render();
+   list.querySelector('[data-message="'+CSS.escape(id)+'"] [data-message-action="'+(selected?'cancel':'confirm')+'"]')?.focus();
+   return;
+  }
+  withdrawing=true;
+  for(const actionButton of dialog.querySelectorAll('button'))actionButton.disabled=true;
+  status.textContent='';
+  try{
+   await api({id,action:'withdraw'},'/api/studio/notifications');
+   items=items.filter(item=>item.id!==id);
+   selected=null;
+   status.textContent=items.length?'Mensaje retirado.':'Mensaje retirado. Ya no hay mensajes activos.';
+   render();
+  }catch(error){status.textContent=error.message||'No se pudo retirar el mensaje.'}
+  finally{
+   withdrawing=false;
+   for(const actionButton of dialog.querySelectorAll('button'))actionButton.disabled=false;
+   (button.isConnected?button:close).focus({preventScroll:true});
+  }
+ };
+ close.onclick=()=>dialog.close();
+ retry.onclick=load;
+ dialog.addEventListener('cancel',event=>{if(withdrawing)event.preventDefault()});
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ dialog.showModal();
+ void load();
+}
+function openNotificationComposer(accounts,pinned){
+ const byId=new Map(accounts.map(user=>[user.id,user]));
+ const ranks=new Map(pinned.map((id,index)=>[id,index]));
+ const recipients=accounts.filter(user=>user.active&&user.role!=='guest'&&
+  (!user.guest_parent_id||byId.get(user.guest_parent_id)?.active))
+  .sort((a,b)=>(ranks.get(a.id)??accounts.length)-(ranks.get(b.id)??accounts.length));
+ const selection=new Set();
+ const dialog=document.createElement('dialog');
+ dialog.className='notification-composer';
+ dialog.setAttribute('aria-labelledby','compose-title');
+ dialog.innerHTML=`
+  <h2 id="compose-title">Enviar notificación</h2>
+  <form><fieldset>
+  <div class="notification-message-fields">
+   <label>Título<input name="title" maxlength="120" required autofocus></label>
+   <label>Mensaje<textarea name="message" rows="5" maxlength="2000" required></textarea></label>
+   <div class="notification-link-fields">
+    <label>Destino del botón<select name="destination"><option value="">Sin botón</option><option value="play">Página de NVA Play</option><option value="external">Enlace externo</option></select></label>
+    <label data-notification-external hidden>Enlace<input name="url" maxlength="2048" placeholder="https://…" inputmode="url"></label>
+    <label class="notification-page-picker" data-notification-page hidden>Página o producción<select name="page"></select></label>
+    <label data-notification-label hidden>Texto del botón<input name="label" maxlength="40"></label>
+    <label class="notification-watchlist-option" data-notification-watchlist hidden><input type="checkbox" name="allowWatchlist" checked> Mostrar «Guardar en Mi lista»</label>
+   </div>
+  </div>
+   <div class="notification-recipients">
+    <h3>Destinatarios <span id="notification-count">(0)</span></h3>
+    <div id="notification-selected"></div>
+    <label class="account-search">Buscar cuentas
+     <span class="account-search-field"><input type="search" placeholder="Nombre o usuario"><button type="button" class="search-clear" aria-label="Borrar búsqueda" hidden>×</button></span>
+    </label>
+    <div class="notification-account-scroll">
+     <div id="notification-candidates"></div>
+    </div>
+   </div>
+   <div class="notification-composer-actions"><button type="button" class="sub" data-close>Cancelar</button><button type="submit">${ico('send')}Enviar notificación</button></div>
+  </fieldset><p role="status"></p></form>`;
+ document.body.append(dialog);
+ const form=dialog.querySelector('form'),fields=form.querySelector('fieldset'),search=form.querySelector('.notification-recipients input[type="search"]');
+ const destination=setupNotificationDestination(form);
+ const selected=form.querySelector('#notification-selected'),candidates=form.querySelector('#notification-candidates');
+ const count=form.querySelector('#notification-count'),status=form.querySelector('[role="status"]');
+ const send=form.querySelector('[type="submit"]');
+ const rowFor=(user,chosen)=>`<div class="entry account-entry production-access-entry">${accountIdentity(user,byId.get(user.guest_parent_id)?.display_name)}
+  <button type="button" class="sub" data-recipient="${esc(user.id)}" aria-label="${chosen?'Quitar':'Añadir'} ${esc(accountLabel(user))}">${chosen?'Quitar':'Añadir'}</button></div>`;
+ function renderRecipients(){
+  const query=normalizeAccountSearch(search.value.trim());
+  const pending=recipients.filter(user=>!selection.has(user.id)&&(matchesAccount(user,query)||
+   normalizeAccountSearch(byId.get(user.guest_parent_id)?.display_name||'').includes(query)));
+  selected.innerHTML=recipients.filter(user=>selection.has(user.id)).map(user=>rowFor(user,true)).join('');
+  candidates.innerHTML=pending.map(user=>rowFor(user,false)).join('')||'<p>No hay cuentas disponibles que coincidan.</p>';
+  count.textContent='('+selection.size+')';
+  send.disabled=!selection.size;
+ }
+ configureAccountSearch(search,renderRecipients);
+ search.addEventListener('keydown',event=>{if(event.key==='Enter')event.preventDefault()});
+ form.addEventListener('click',event=>{
+  const button=event.target.closest('[data-recipient]');
+  if(!button)return;
+  const id=button.dataset.recipient;
+  const wasSelected=selection.delete(id);
+  if(!wasSelected)selection.add(id);
+  renderRecipients();
+  const replacement=form.querySelector('[data-recipient="'+CSS.escape(id)+'"]')||search;
+  replacement.focus({preventScroll:true});
+ });
+ let draftKey,requestId;
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  if(fields.disabled||!selection.size)return;
+  const {title,message}=form.elements;
+  const payload={title:title.value.trim(),message:message.value.trim(),...destination(),recipients:[...selection].sort()};
+  const key=JSON.stringify(payload);
+  if(draftKey!==key){draftKey=key;requestId=crypto.randomUUID()}
+  fields.disabled=true;
+  status.textContent='Enviando…';
+  try{
+   const {sent}=await api({...payload,id:requestId},'/api/studio/notifications');
+   dialog.close();
+   notice(sent===1?'Notificación enviada a 1 cuenta.':`Notificación enviada a ${sent} cuentas.`);
+  }catch(error){status.textContent=error.message||'No se pudo enviar la notificación.'}
+  finally{fields.disabled=false}
+ };
+ dialog.querySelector('[data-close]').onclick=()=>dialog.close();
+ dialog.addEventListener('cancel',event=>{if(fields.disabled)event.preventDefault()});
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ renderRecipients();
+ dialog.showModal();
+}
+function setupNotificationDestination(form){
+ const {destination,page,url,label,allowWatchlist}=form.elements;
+ const pagePicker=form.querySelector('[data-notification-page]');
+ const watchlistOption=form.querySelector('[data-notification-watchlist]');
+ const titles=permissionTitles().filter(title=>title.status==='published'||title.status==='scheduled'&&
+  (!title.schedule_private||Date.parse(title.publish_at)<=Date.now()));
+ const option=(value,text)=>'<option value="'+esc(value)+'">'+esc(text)+'</option>';
+ function updateWatchlistOption(){
+  const production=destination.value==='play'&&page.value.startsWith('#/titulo/');
+  watchlistOption.hidden=!production;
+  allowWatchlist.disabled=!production;
+ }
+ const groups=['movie','series','special'].map(category=>{
+  const productions=titles.filter(title=>title.category===category);
+  return productions.length?'<optgroup label="'+types[category]+'">'+productions.map(title=>option('#/titulo/'+title.id,title.title)).join('')+'</optgroup>':'';
+ }).join('');
+ page.innerHTML=option('','Elige una página o producción')+
+  '<optgroup label="Páginas">'+[...notificationPages].map(([link,name])=>option(link,name)).join('')+'</optgroup>'+groups;
+ destination.onchange=()=>{
+  const internal=destination.value==='play',external=destination.value==='external';
+  pagePicker.hidden=!internal;page.disabled=!internal;page.required=internal;
+  form.querySelector('[data-notification-external]').hidden=!external;url.disabled=!external;url.required=external;
+  form.querySelector('[data-notification-label]').hidden=!(internal||external);label.disabled=!(internal||external);
+  label.placeholder=internal?'Ver en NVA Play':'Abrir enlace';
+  updateWatchlistOption();
+ };
+ page.onchange=updateWatchlistOption;
+ destination.onchange();
+ return ()=>{
+  if(destination.value==='play')return {
+   url:page.value,label:label.value.trim()||'Ver en NVA Play',allowWatchlist:!allowWatchlist.disabled&&allowWatchlist.checked
+  };
+  if(destination.value==='external')return {url:url.value.trim(),label:label.value.trim()};
+  return {url:'',label:''};
+ };
 }
 function accountIdentity(user,groupName){
  const visitor=user.role==='guest';
@@ -471,12 +719,14 @@ function permissionTitles() {
   return [...ordered].map(id=>byId.get(id));
  });
 }
-function showAccountPermissions(users) {
+function showAccountPermissions(allUsers,order) {
+ const users=allUsers.filter(user=>user.role!=='guest');
+ const rowIndexes=new Map(users.map((user,index)=>[user.id,index]));
  const titles = permissionTitles();
  const privateTitles = titles.filter(title => !title.public_playback);
  const savedAccess = users.map(user => user.access);
  const access = [...savedAccess];
- content.innerHTML = `<div class="toolbar"><h1>Tabla de permisos</h1><button class="sub" id="back-to-accounts">Volver a Cuentas</button></div>
+ content.innerHTML = accountToolbar('table')+`
   <label class="account-search">Buscar cuentas<span class="account-search-field"><input type="search" id="permissions-search" placeholder="Nombre o usuario"><button type="button" class="search-clear" aria-label="Borrar búsqueda" hidden>×</button></span></label>
   <div class="panel permissions-scroll" tabindex="0" role="region" aria-label="Permisos por producción"><table class="permissions-matrix">
   <thead><tr><th scope="col">Usuario</th>${titles.map(title => '<th scope="col">'+esc(title.title)+'</th>').join('')}</tr></thead><tbody></tbody></table></div>`;
@@ -494,8 +744,9 @@ function showAccountPermissions(users) {
  leaveCatalog = () => writer.flush();
  function renderRows() {
   const query = normalizeAccountSearch(search.value.trim());
-  body.innerHTML = users.map((user,index) => {
-   if (!matchesAccount(user,query)) return '';
+  const visible=order.ids().filter(id=>rowIndexes.has(id)&&matchesAccount(users[rowIndexes.get(id)],query));
+  body.innerHTML = visible.map(id => {
+   const index=rowIndexes.get(id),user=users[index];
    const selection = access[index];
    const cells = titles.map(title => {
     const fixed=title.public_playback||user.role==='admin';
@@ -503,7 +754,8 @@ function showAccountPermissions(users) {
     const label = esc(accountLabel(user) + ' – ' + title.title + (title.public_playback ? ' (pública)' : ''));
     return '<td><input type="checkbox" data-row="'+index+'" value="'+esc(title.id)+'" aria-label="'+label+'" '+(checked?'checked ':'')+(fixed?'disabled':'')+'></td>';
    }).join('');
-   return '<tr><th scope="row">'+esc(accountLabel(user))+'<small>@'+esc(user.username)+(user.active?'':', desactivada')+'</small></th>'+cells+'</tr>';
+   return '<tr data-account-id="'+esc(user.id)+'"><th scope="row" data-account-drag draggable="true" tabindex="0" title="Arrastra o usa ↑ y ↓ para ordenar">'+
+    esc(accountLabel(user))+'<small>@'+esc(user.username)+(user.active?'':', desactivada')+'</small></th>'+cells+'</tr>';
   }).join('') || '<tr><td colspan="'+(titles.length+1)+'">No hay cuentas que coincidan.</td></tr>';
  }
  body.onchange = event => {
@@ -518,9 +770,10 @@ function showAccountPermissions(users) {
   writer.changed();
  };
  configureAccountSearch(search, renderRows);
- $('#back-to-accounts').onclick = async () => {
-  if (await leaveCatalog()) await accounts();
- };
+ bindAccountViews('table',accounts);
+ bindAccountOrdering(body,order,renderRows);
+ $('#send-notification').onclick=()=>openNotificationComposer(allUsers,order.pinned);
+ $('#active-notifications').onclick=openActiveNotifications;
  renderRows();
 }
 function configureAccountSearch(input, update) {
