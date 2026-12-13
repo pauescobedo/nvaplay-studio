@@ -1046,31 +1046,233 @@ function editAccount(u,context=null){
 
 async function liveStudio(){
  content.innerHTML='<h1>'+ico('live')+' NVA Live</h1><p>Cargando parrilla…</p>';
- let schedule;try{schedule=await api(null,'/api/studio/live')}catch(e){content.innerHTML='<h1>NVA Live</h1><p>'+esc(e.message||'Actualiza el Worker para activar el canal.')+'</p>';return}if(category!=='live')return;
- const blocks=schedule.blocks||[{name:'Programación general',random:false,sections:[{name:'Programación',kind:'content',random:true,items:schedule.items||[]}]}];
- let random=schedule.random!==false;
- const secondsFor=d=>{const s=String(d||'').trim();if(/^\d+:\d{2}(:\d{2})?$/.test(s))return s.split(':').reduce((a,b)=>a*60+Number(b),0);const h=s.match(/(\d+)\s*h/i),m=s.match(/(\d+)\s*m/i);return h||m?3600*Number(h?.[1]||0)+60*Number(m?.[1]||0):/^\d+$/.test(s)?Number(s)*60:0};
- const titles=db.titles.filter(t=>t.status==='published'&&!t.upcoming);
- const writer=autoWriter(async()=>{await api({kind:'live',blocks,random},'/api/studio/live')},()=>blocks.every(b=>b.sections.every(s=>s.items.every(r=>Number.isFinite(r.seconds)&&r.seconds>0&&r.seconds<=86400))),()=>{});
+ let schedule;
+ try{schedule=await api(null,'/api/studio/live')}
+ catch(error){if(category==='live')content.innerHTML='<h1>NVA Live</h1><p>'+esc(error.message||'No se pudo cargar la parrilla.')+'</p>';return}
+ if(category!=='live')return;
+ const blocks=schedule.blocks||[{name:'Programación general',sections:[{name:'Programación',kind:'content',items:schedule.items||[]}]}];
+ const fixed=(schedule.fixed||[]).filter(item=>item.start>Date.now());
+ const validSeconds=n=>Number.isFinite(n)&&n>=1&&n<=86400;
+ const secondsFor=duration=>{
+  const value=String(duration||'').trim();
+  if(/^\d+:\d{2}(:\d{2})?$/.test(value))return value.split(':').reduce((total,part)=>total*60+Number(part),0);
+  const hours=value.match(/(\d+)\s*h/i),minutes=value.match(/(\d+)\s*m/i);
+  return hours||minutes?3600*Number(hours?.[1]||0)+60*Number(minutes?.[1]||0):/^\d+$/.test(value)?Number(value)*60:0;
+ };
+ const titles=db.titles.filter(t=>!t.upcoming&&['published','scheduled'].includes(t.status));
+ const sourceById=new Map();
+ for(const video of db.videos){
+  if(!video.url?.startsWith('r2://'))continue;
+  const id=video.episode_id||video.title_id;
+  if(!sourceById.has(id))sourceById.set(id,video);
+ }
+ const canChoose=(item,scheduled)=>item.status==='published'||scheduled&&item.status==='scheduled';
+ const episodesFor=(title,scheduled)=>db.episodes.filter(e=>e.title_id===title.id&&canChoose(e,scheduled)&&sourceById.has(e.id))
+  .sort((a,b)=>a.season-b.season||a.number-b.number);
+ const writer=autoWriter(async()=>{
+  await api({kind:'live',format:2,blocks,fixed},'/api/studio/live');
+ },()=>{
+  if(blocks.some(b=>b.sections.some(s=>s.items.some(item=>!validSeconds(item.seconds)))))return 'Revisa la duración de la parrilla.';
+  const ordered=fixed.slice().sort((a,b)=>a.start-b.start);
+  if(ordered.some(item=>!Number.isSafeInteger(item.start)||!validSeconds(item.seconds)))return 'Revisa la fecha y la duración de las emisiones.';
+  return !ordered.some((item,index)=>index>0&&item.start<ordered[index-1].start+Math.round(ordered[index-1].seconds*1000))||'Las emisiones programadas se solapan.';
+ });
  leaveCatalog=()=>writer.flush();
  const changed=()=>{writer.changed();draw()};
- const make=(tag,cls,html='')=>{const e=document.createElement(tag);e.className=cls;e.innerHTML=html;return e};
- const button=(label,cls,fn)=>{const b=make('button',cls,label);b.type='button';b.onclick=fn;return b};
- const options=(rows,placeholder)=>'<option value="">'+placeholder+'</option>'+rows.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.title)+'</option>').join('');
- function toggle(label,checked,fn){const el=make('label','live-toggle','<input type="checkbox"> '+label);el.firstChild.checked=checked;el.firstChild.onchange=e=>{fn(e.target.checked);writer.changed()};return el}
- function heading(obj,rows,i,remove){const h=make('div','live-heading','<span class="drag-handle" draggable="true">'+ico('grip')+'</span><input aria-label="Nombre" value="'+esc(obj.name)+'">');h.querySelector('input').oninput=e=>{obj.name=e.target.value;writer.changed()};h.append(orderArrows(rows,i,changed),button('Eliminar','danger',remove));drag(h,rows,i);return h}
+ const make=(tag,cls,html='')=>{const el=document.createElement(tag);el.className=cls;el.innerHTML=html;return el};
+ const button=(label,cls,fn)=>{const el=make('button',cls,label);el.type='button';el.onclick=fn;return el};
+ const removeButton=(label,fn)=>{
+  const el=button(ico('trash'),'sub live-remove',fn);
+  el.title=label;el.setAttribute('aria-label',label);
+  return el;
+ };
+ const options=(rows,placeholder)=>'<option value="">'+placeholder+'</option>'+rows.map(item=>'<option value="'+esc(item.id)+'">'+esc(item.title)+'</option>').join('');
+ const categories='<option value="series">Series</option><option value="movie">Películas</option><option value="special">Especiales</option>';
+ const localStart=start=>Number.isFinite(start)?localDate(new Date(start).toISOString()):'';
+ const openGroups=new WeakSet();
  let dragged=null;
- function drag(el,rows,i){el.querySelector('.drag-handle').ondragstart=e=>{e.stopPropagation();dragged={rows,i};e.dataTransfer.setData('text/plain',String(i))};el.ondragover=e=>{if(dragged?.rows===rows)e.preventDefault()};el.ondrop=e=>{if(dragged?.rows!==rows)return;e.preventDefault();e.stopPropagation();const from=dragged.i;dragged=null;if(from!==i){rows.splice(i,0,rows.splice(from,1)[0]);changed()}}}
- function picker(section){const box=make('div','live-picker','<select aria-label="Tipo de producción"><option value="movie">Películas</option><option value="series">Series</option><option value="special">Especiales</option></select><select aria-label="Producción"></select><select aria-label="Episodio" hidden></select>');const [cat,title,ep]=box.querySelectorAll('select');const add=button('+ Añadir','primary',()=>{const t=titles.find(t=>t.id===title.value);if(!t)return;const episodes=db.episodes.filter(e=>e.title_id===t.id&&e.status==='published');const selected=ep.value==='all'?episodes:ep.value&&ep.value!=='full'?[episodes.find(e=>e.id===ep.value)].filter(Boolean):[null];for(const e of selected)section.items.push({title:t.id,episode:e?.id||null,label:t.title+(e?' · '+studioEpisodeLabel(e):''),seconds:db.videos.find(v=>(e?v.episode_id===e.id:v.title_id===t.id)&&v.duration_seconds)?.duration_seconds||secondsFor(e?e.duration:t.duration)||120,provisional:!db.videos.some(v=>(e?v.episode_id===e.id:v.title_id===t.id)&&v.duration_seconds)});changed()});box.append(add);
- function updateEpisodes(){const t=titles.find(t=>t.id===title.value);const eps=t?db.episodes.filter(e=>e.title_id===t.id&&e.status==='published'):[];ep.hidden=!eps.length;ep.innerHTML=eps.length?'<option value="">Selecciona episodio</option><option value="all">Todos los episodios</option>'+(db.videos.some(v=>v.title_id===t.id)?'<option value="full">Producción completa</option>':'')+eps.map(e=>'<option value="'+esc(e.id)+'">'+esc(studioEpisodeLabel(e))+'</option>').join(''):'';add.disabled=!t||!!eps.length}
- cat.onchange=()=>{title.innerHTML=options(titles.filter(t=>t.category===cat.value),'Selecciona producción');updateEpisodes()};title.onchange=updateEpisodes;ep.onchange=()=>{add.disabled=!ep.value};cat.onchange();return box}
- function draw(){content.innerHTML='<div class="page-title"><div><h1>'+ico('live')+' NVA Live</h1><p>Canal 24 horas. Bloques en bucle con pausas automáticas de tráileres.</p></div></div><div class="panel live-summary"></div><div id="live-items"></div>';const summary=$('.live-summary');const items=blocks.flatMap(b=>b.sections.filter(s=>s.kind!=="ads").flatMap(s=>s.items));summary.append(make('strong','',items.length+' emisiones · '+Math.floor(items.reduce((a,r)=>a+r.seconds,0)/60)+' min. por ciclo'),toggle('Mezclar bloques en cada ciclo',random,v=>random=v),button('+ Nuevo bloque','primary',()=>{blocks.push({name:'Nuevo bloque',random:false,sections:[]});changed()}));
- blocks.forEach((block,i)=>{const card=make('section','live-block');card.append(heading(block,blocks,i,()=>{if(confirm('¿Eliminar este bloque y sus subsecciones de la parrilla?')){blocks.splice(i,1);changed()}}),toggle('Mezclar subsecciones',block.random,v=>block.random=v));
- block.sections.forEach((section,j)=>{const sub=make('div','live-subblock');sub.append(heading(section,block.sections,j,()=>{if(confirm('¿Eliminar esta subsección de la parrilla?')){block.sections.splice(j,1);changed()}}));const controls=make('div','live-subcontrols','<select aria-label="Tipo de subsección"><option value="content">Programación</option><option value="ads">Publicidad</option></select>');const type=controls.firstChild;type.value=section.kind;type.onchange=()=>{section.kind=type.value;changed()};if(section.kind!=="ads")controls.append(toggle('Mezclar producciones',section.random,v=>section.random=v));sub.append(controls);
- if(section.kind==="ads"){sub.append(make("p","catalog-empty","Pausa automática: dos tráileres cuando haya disponibles y cuenta atrás hasta completar tres minutos."));}else{section.items.forEach((r,k)=>{const el=make('div','catalog-production live-studio-row','<span class="drag-handle" draggable="true">'+ico('grip')+'</span><div class="production-name"><strong>'+esc(r.label)+'</strong><small>Duración (segundos)</small></div><input type="number" min="1" max="86400" step="0.001" aria-label="Duración en segundos" value="'+r.seconds+'">');el.querySelector('input').oninput=e=>{r.seconds=Number(e.target.value);writer.changed()};el.append(orderArrows(section.items,k,changed),button('Quitar','danger',()=>{section.items.splice(k,1);changed()}));drag(el,section.items,k);sub.append(el)});sub.append(picker(section));}card.append(sub)});
- card.append(button('+ Nueva subsección','sub',()=>{block.sections.push({name:'Nueva subsección',kind:'content',random:true,items:[]});changed()}));$('#live-items').append(card)});if(!blocks.length)$('#live-items').append(make('p','catalog-empty','Crea un bloque para empezar a programar.'));
+ function drag(el,rows,index,onChange=changed){
+  const handle=el.querySelector('.drag-handle');
+  handle.ondragstart=event=>{event.stopPropagation();dragged={rows,index};event.dataTransfer.setData('text/plain',String(index))};
+  handle.ondragend=()=>{dragged=null};
+  el.ondragover=event=>{if(dragged?.rows===rows)event.preventDefault()};
+  el.ondrop=event=>{
+   if(dragged?.rows!==rows)return;
+   event.preventDefault();event.stopPropagation();
+   const from=dragged.index;dragged=null;
+   if(from!==index){rows.splice(index,0,rows.splice(from,1)[0]);onChange()}
+  };
  }
-
+ function heading(item,rows,index,label,body,remove,onChange=changed){
+  const el=make('div','live-heading','<span class="drag-handle" draggable="true">'+ico('grip')+'</span>');
+  const toggle=button(ico('down')+'<span>'+esc(label)+'</span>','live-group-toggle',()=>{
+   if(openGroups.has(item))openGroups.delete(item);else openGroups.add(item);
+   update();
+  });
+  toggle.setAttribute('aria-controls',body.id);
+  const update=()=>{
+   const open=openGroups.has(item);
+   toggle.setAttribute('aria-expanded',String(open));
+   body.hidden=!open;
+  };
+  update();
+  const tools=make('div','live-heading-actions');
+  tools.append(orderArrows(rows,index,onChange),removeButton('Eliminar '+label,remove));
+  el.append(toggle,tools);
+  drag(el,rows,index,onChange);
+  return el;
+ }
+ function choice(initialCategory,multiple,onPick){
+  const box=make('div','live-picker','<label>Tipo<select aria-label="Tipo de producción">'+categories+'</select></label><label>Producción<select aria-label="Producción"></select></label><label hidden>Episodio<select aria-label="Episodio" hidden></select></label>');
+  const [type,title,episode]=box.querySelectorAll('select');
+  type.value=initialCategory;
+  function selection(){
+   const production=titles.find(t=>t.id===title.value);
+   if(!production||!episode.hidden&&!episode.value)return [];
+   const episodes=episodesFor(production,!multiple);
+   const picked=episode.value==='all'?episodes:episode.value&&episode.value!=='full'?episodes.filter(e=>e.id===episode.value):[null];
+   return picked.map(e=>{
+    const measured=sourceById.get(e?.id||production.id)?.duration_seconds;
+    return {title:production.id,episode:e?.id||null,label:production.title+(e?' · '+studioEpisodeLabel(e):''),
+     seconds:measured||secondsFor(e?e.duration:production.duration)||null,provisional:!measured};
+   });
+  }
+  function updateEpisodes(){
+   const selected=titles.find(t=>t.id===title.value),episodes=selected?episodesFor(selected,!multiple):[];
+   episode.hidden=!episodes.length;
+   episode.parentElement.hidden=episode.hidden;
+   episode.innerHTML=episodes.length?'<option value="">Selecciona un episodio</option>'+
+    (multiple?'<option value="all">Todos los episodios</option>':'')+
+    (sourceById.has(selected.id)?'<option value="full">Producción completa</option>':'')+
+    episodes.map(e=>'<option value="'+esc(e.id)+'">'+esc(studioEpisodeLabel(e))+'</option>').join(''):'';
+   onPick(selection());
+  }
+  type.onchange=()=>{
+   title.innerHTML=options(titles.filter(t=>t.category===type.value&&canChoose(t,!multiple)&&(sourceById.has(t.id)||episodesFor(t,!multiple).length)),'Selecciona una producción');
+   updateEpisodes();
+  };
+  title.onchange=updateEpisodes;
+  episode.onchange=()=>onPick(selection());
+  type.onchange();
+  return box;
+ }
+ function fixedEditor(){
+  const panel=make('section','panel live-fixed','<h2>Emisiones programadas</h2><p>El canal empieza la emisión a la hora indicada y luego retoma la parrilla habitual.</p>');
+  const list=make('div','live-fixed-list');
+  for(const item of fixed.slice().sort((a,b)=>a.start-b.start)){
+   const row=make('div','live-fixed-row','<strong>'+esc(item.label)+'</strong><label>Fecha y hora local<input type="datetime-local" value="'+localStart(item.start)+'"></label>'+
+    '<label>Duración (s)<input type="number" min="1" max="86400" step="0.001" value="'+item.seconds+'"></label>');
+   const [start,duration]=row.querySelectorAll('input');
+   start.oninput=()=>{item.start=new Date(start.value).getTime();writer.changed()};
+   duration.oninput=()=>{item.seconds=Number(duration.value);writer.changed()};
+   row.append(removeButton('Quitar emisión programada',()=>{fixed.splice(fixed.indexOf(item),1);changed()}));
+   list.append(row);
+  }
+  if(!list.childElementCount)list.append(make('p','catalog-empty','No hay emisiones programadas.'));
+  const add=make('details','live-fixed-add','<summary>Programar una emisión</summary>');
+  const fields=make('div','live-fixed-fields','<label>Fecha<input type="date"></label><label>Hora local<input type="time"></label><label>Duración (s)<input type="number" min="1" max="86400" step="0.001"></label>');
+  const [date,time,duration]=fields.querySelectorAll('input');
+  const startTime=()=>date.value&&time.value?new Date(date.value+'T'+time.value).getTime():NaN;
+  let selected=null;
+  const submit=button('Añadir a la parrilla','primary',()=>{
+   const at=startTime(),seconds=Number(duration.value);
+   if(!selected||!Number.isFinite(at)||at<=Date.now()||!validSeconds(seconds))return;
+   fixed.push({...selected,id:crypto.randomUUID(),start:at,seconds});
+   changed();
+  });
+  const enable=()=>{submit.disabled=!selected||!(startTime()>Date.now())||!validSeconds(Number(duration.value))};
+  date.oninput=time.oninput=duration.oninput=enable;
+  const picker=choice('series',false,items=>{
+   selected=items[0]||null;duration.value=selected?.seconds??'';enable();
+  });
+  const editor=make('div','live-fixed-editor');
+  editor.append(picker,fields,submit);
+  add.append(editor);
+  panel.append(list,add);
+  return panel;
+ }
+ function draw(){
+  content.innerHTML='<div class="page-title"><div><h1>'+ico('live')+' NVA Live</h1></div></div><div class="panel live-summary"></div><div id="live-fixed"></div><div id="live-items"></div>';
+  const items=blocks.flatMap(b=>b.sections.filter(s=>s.kind!=='ads').flatMap(s=>s.items));
+  $('.live-summary').append(make('strong','',items.length+' emisiones en la parrilla'),button('+ Nuevo bloque','primary',()=>{
+   const block={name:'Nuevo bloque',category:'series',sections:[]};
+   openGroups.add(block);blocks.push(block);changed();
+  }));
+  $('#live-fixed').append(fixedEditor());
+  const container=$('#live-items');
+  if(!blocks.length)container.append(make('p','catalog-empty','Crea un bloque para empezar a programar.'));
+  for(const [i,block] of blocks.entries()){
+   const card=make('section','live-block');
+   const blockBody=make('div','live-block-body');
+   blockBody.id='live-block-'+i;
+   const blockHeading=heading(block,blocks,i,block.name||'Bloque '+(i+1),blockBody,()=>{
+    if(confirm('¿Eliminar este bloque y sus subbloques de la parrilla?')){blocks.splice(i,1);changed()}
+   });
+   card.append(blockHeading,blockBody);
+   const settings=make('div','live-block-settings');
+   const name=make('label','','Nombre del bloque<input value="'+esc(block.name)+'">');
+   name.querySelector('input').oninput=event=>{
+    block.name=event.target.value;
+    blockHeading.querySelector('.live-group-toggle span').textContent=block.name||'Bloque '+(i+1);
+    writer.changed();
+   };
+   const type=make('label','live-block-type','Tipo de bloque<select>'+categories+'</select>');
+   const select=type.querySelector('select');
+   select.value=block.category||'series';
+   select.onchange=()=>{block.category=select.value;changed()};
+   settings.append(name,type);
+   blockBody.append(settings);
+   const editable=block.sections.filter(section=>section.kind!=='ads');
+   for(const [j,section] of block.sections.entries()){
+    if(section.kind==='ads')continue;
+    const sub=make('div','live-subblock');
+    const subBody=make('div','live-subblock-body');
+    subBody.id='live-subblock-'+i+'-'+j;
+    const subChanged=()=>{
+     let index=0;
+     block.sections=block.sections.map(s=>s.kind==='ads'?s:editable[index++]);
+     changed();
+    };
+    const position=editable.indexOf(section);
+    const multiple=editable.length>1;
+    const defaultName='Subbloque '+(position+1);
+    const subName=['Subsección','Nuevo subbloque'].includes(section.name)?'':section.name||'';
+    const subHeading=heading(section,editable,position,multiple?subName||defaultName:'Subbloque',subBody,()=>{
+     if(confirm('¿Eliminar este subbloque de la parrilla?')){block.sections.splice(j,1);changed()}
+    },subChanged);
+    sub.append(subHeading,subBody);
+    if(multiple){
+     const name=make('label','live-subblock-name','Nombre del subbloque<input maxlength="120" placeholder="'+defaultName+'" value="'+esc(subName)+'">');
+     name.querySelector('input').oninput=event=>{
+      section.name=event.target.value.trim();
+      subHeading.querySelector('.live-group-toggle span').textContent=section.name||defaultName;
+      writer.changed();
+     };
+     subBody.append(name);
+    }
+    for(const [k,item] of section.items.entries()){
+     const row=make('div','catalog-production live-studio-row','<span class="drag-handle" draggable="true">'+ico('grip')+'</span><div class="production-name"><strong>'+
+      esc(item.label)+'</strong></div><label>Duración (s)<input type="number" min="1" max="86400" step="0.001" value="'+item.seconds+'"></label>');
+     row.querySelector('input').oninput=event=>{item.seconds=Number(event.target.value);writer.changed()};
+     const tools=make('div','live-heading-actions');
+     tools.append(orderArrows(section.items,k,changed),removeButton('Quitar '+item.label,()=>{section.items.splice(k,1);changed()}));
+     row.append(tools);
+     drag(row,section.items,k);subBody.append(row);
+    }
+    let pending=[];
+    const append=button('+ Añadir','primary',()=>{
+     section.items.push(...pending.map(item=>({...item,seconds:item.seconds||120})));changed();
+    });
+    subBody.append(choice(block.category||'series',true,items=>{pending=items;append.disabled=!items.length}),append);
+    blockBody.append(sub);
+   }
+   blockBody.append(button('+ Nuevo subbloque','sub',()=>{
+    const section={kind:'content',items:[]};
+    openGroups.add(section);block.sections.push(section);changed();
+   }));
+   container.append(card);
+  }
+ }
  draw();
 }
 
