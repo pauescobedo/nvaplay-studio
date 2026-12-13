@@ -29,7 +29,7 @@ function legacyCatalog(){let active=db.titles.filter(t=>category==='archived'?t.
 const localDate=x=>x?new Date(Date.parse(x)-new Date(x).getTimezoneOffset()*60000).toISOString().slice(0,16):'';
 function orderArrows(items,index,changed){const wrap=document.createElement('span');wrap.className='order-arrows';for(const [delta,label,path] of [[-1,'Subir','m6 15 6-6 6 6'],[1,'Bajar','m6 9 6 6 6-6']]){const b=document.createElement('button');b.type='button';b.className='sub order-arrow';b.title=label;b.setAttribute('aria-label',label);b.disabled=index+delta<0||index+delta>=items.length;b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';b.onclick=()=>{if(b.disabled)return;const [item]=items.splice(index,1);items.splice(index+delta,0,item);changed()};wrap.append(b)}return wrap}
 const icons={live:'<rect x="3" y="7" width="18" height="14" rx="2"/><path d="m8 3 4 4 4-4"/>',search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/>',movie:'<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M7 5l4 5m4-5 4 5"/>',series:'<rect x="5" y="7" width="16" height="13" rx="2"/><path d="M17 4H5a2 2 0 0 0-2 2v11M11 11l5 3-5 3z"/>',special:'<path d="M9 18V5l12-2v13M9 18a3 2 0 1 1-6 0 3 2 0 1 1 6 0M21 16a3 2 0 1 1-6 0 3 2 0 1 1 6 0"/>',accounts:'<circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',home:'<path d="m3 10 9-7 9 7v10h-6v-7H9v7H3z"/>',edit:'<path d="m4 16-1 5 5-1L20 8l-4-4zM14 6l4 4"/>',grip:'<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" stroke-width="3"/>',plus:'<path d="M12 5v14M5 12h14"/>',trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/>',tags:'<path d="M3 3h8l10 10-8 8L3 11zM7 7h.01"/>',logout:'<path d="M10 3H4v18h6M12 12h9m-3-3 3 3-3 3"/>',up:'<path d="m5 15 7-7 7 7"/>',down:'<path d="m5 9 7 7 7-7"/>'};
-Object.assign(icons,{send:'<path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/>',list:'<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>',table:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M10 9v11M3 14h18"/>',upload:'<path d="M12 16V3m-5 5 5-5 5 5M4 16v4h16v-4"/>',image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-5 4 4 4-5 5 6"/>',remove:'<path d="M5 12h14"/>'});
+Object.assign(icons,{script:'<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6"/>',send:'<path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/>',list:'<path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/>',table:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M10 9v11M3 14h18"/>',upload:'<path d="M12 16V3m-5 5 5-5 5 5M4 16v4h16v-4"/>',image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m3 17 5-5 4 4 4-5 5 6"/>',remove:'<path d="M5 12h14"/>'});
 const ico=k=>'<svg class="studio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(icons[k]||'')+'</svg>';
 document.querySelectorAll('[data-category]').forEach(b=>b.innerHTML=ico(b.dataset.category==='archived'?'trash':b.dataset.category)+'<span>'+types[b.dataset.category]+'</span>');
 [['sections','home','Inicio'],['logout','logout','Cerrar sesión']].forEach(([id,k,label])=>$('#'+id).innerHTML=ico(k)+'<span>'+label+'</span>');
@@ -353,40 +353,104 @@ async function accounts(){
   bindAccountViews('list',()=>showAccountPermissions(allUsers,order));
   $('#send-notification').onclick=()=>openNotificationComposer(allUsers,pinned);
   $('#active-notifications').onclick=openActiveNotifications;
+  $('#script-access').onclick=openScriptAccess;
   $('#new-account').onclick=()=>editAccount({username:'',display_name:'',color:'#ffbf00',active:1,access:null});
   renderAccounts();
  }catch(error){content.innerHTML='<h1>Cuentas</h1><p>'+esc(error.message||'No se pudo cargar')+'</p>'}
 }
 function accountToolbar(view){
- return `<div class="toolbar account-toolbar"><div class="accounts-heading"><h1>Cuentas</h1>
-  <details class="account-view"><summary aria-label="Cambiar vista de Cuentas" title="Cambiar vista">${ico('down')}</summary>
-   <div class="account-view-options">
+ return `<div class="toolbar account-toolbar">
+  <div class="accounts-heading"><h1>Cuentas</h1><div class="account-heading-tools">
+   <button type="button" class="sub" id="script-access">${ico('script')}Acceso a NVA Script</button>
+   ${view==='list'?'<button type="button" id="new-account">+ Nueva cuenta</button>':''}
+  </div></div>
+  <div class="account-view-options" role="group" aria-label="Vista de Cuentas">
     <button type="button" class="sub" data-account-view="list" aria-pressed="${view==='list'}">${ico('list')}Lista</button>
     <button type="button" class="sub" data-account-view="table" aria-pressed="${view==='table'}">${ico('table')}Tabla</button>
-   </div>
-  </details></div>
+  </div>
   <div class="account-notification-tools">
    <button type="button" class="sub" id="send-notification">${ico('send')}Enviar notificación</button>
    <button type="button" class="sub" id="active-notifications"><svg class="studio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16v12H4zM3 4h18v4H3zM10 12h4"/></svg>Mensajes activos</button>
-  </div>
-  ${view==='list'?'<button type="button" id="new-account">+ Nueva cuenta</button>':''}</div>`;
+  </div></div>`;
+}
+async function openScriptAccess(){
+ const dialog=document.createElement('dialog');
+ dialog.className='studio-active-notifications script-access-dialog';
+ dialog.setAttribute('aria-labelledby','script-access-title');
+ dialog.innerHTML=`<div class="studio-active-notifications-heading"><h2 id="script-access-title">Acceso a NVA Script</h2>
+  <button type="button" class="sub" data-close>Cerrar</button></div>
+  <p role="status">Cargando cuentas…</p>
+  <div data-script-accounts hidden>
+   <div data-script-granted></div>
+   <details class="script-access-picker"><summary>Añadir cuentas</summary>
+    <label class="account-search">Buscar cuentas<span class="account-search-field"><input type="search" placeholder="Nombre o usuario">
+     <button type="button" class="search-clear" aria-label="Borrar búsqueda" hidden>×</button></span></label>
+    <div data-script-available></div>
+   </details>
+  </div>`;
+ document.body.append(dialog);
+ const close=dialog.querySelector('[data-close]'),status=dialog.querySelector('[role="status"]');
+ const panel=dialog.querySelector('[data-script-accounts]');
+ const granted=panel.querySelector('[data-script-granted]'),available=panel.querySelector('[data-script-available]');
+ const picker=panel.querySelector('details'),search=picker.querySelector('input');
+ let accounts=[],busy=false;
+ const row=user=>{
+  const label=user.script_access?'Quitar acceso':'Dar acceso';
+  return '<div class="entry account-entry production-access-entry">'+accountIdentity(user)+
+   '<button type="button" class="sub" data-script-user="'+esc(user.id)+'" aria-label="'+label+' a '+esc(accountLabel(user))+'">'+label+'</button></div>';
+ };
+ function renderAvailable(){
+  const query=normalizeAccountSearch(search.value.trim());
+  available.innerHTML=accounts.filter(user=>user.active&&!user.script_access&&matchesAccount(user,query)).map(row).join('')||
+   '<p>No hay cuentas disponibles que coincidan.</p>';
+ }
+ function render(){
+  granted.innerHTML=accounts.filter(user=>user.script_access).map(row).join('')||'<p>Ninguna cuenta tiene acceso a NVA Script.</p>';
+  renderAvailable();
+ }
+ configureAccountSearch(search,renderAvailable);
+ picker.ontoggle=()=>{if(picker.open)search.focus()};
+ close.onclick=()=>dialog.close();
+ dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault()});
+ dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+ panel.onclick=async event=>{
+  const button=event.target.closest('[data-script-user]');
+  const user=accounts.find(item=>item.id===button?.dataset.scriptUser);
+  if(!user||busy)return;
+  const allowed=!user.script_access;
+  busy=true;
+  close.disabled=true;
+  button.disabled=true;
+  status.textContent='';
+  try{
+   await api({action:'set-script-access',id:user.id,allowed},'/api/studio/accounts');
+   user.script_access=allowed;
+   render();
+   status.textContent=allowed?'Acceso concedido a '+accountLabel(user)+'.':'Acceso retirado a '+accountLabel(user)+'.';
+   if(picker.open)search.focus({preventScroll:true});
+   else picker.querySelector('summary').focus({preventScroll:true});
+  }catch(error){status.textContent=error.message||'No se pudo cambiar el acceso.'}
+  finally{busy=false;close.disabled=false;button.disabled=false}
+ };
+ dialog.showModal();
+ try{
+  const {users}=await api(null,'/api/studio/accounts');
+  if(!dialog.isConnected)return;
+  const byId=new Map(users.filter(user=>user.role!=='guest'&&!user.guest_parent_id).map(user=>[user.id,user]));
+  accounts=accountOrder(users).ids().filter(id=>byId.has(id)).map(id=>byId.get(id));
+  render();
+  panel.hidden=false;
+  status.textContent='';
+ }catch(error){status.textContent=error.message||'No se pudieron cargar las cuentas.'}
 }
 function bindAccountViews(view,change){
- const picker=content.querySelector('.account-view');
+ const picker=content.querySelector('.account-view-options');
  picker.onclick=async event=>{
   const button=event.target.closest('[data-account-view]');
-  if(!button)return;
-  picker.open=false;
-  if(button.dataset.accountView!==view&&await leaveCatalog()){
+  if(button&&button.dataset.accountView!==view&&await leaveCatalog()){
    await change();
-   content.querySelector('.account-view summary')?.focus({preventScroll:true});
+   content.querySelector('[data-account-view][aria-pressed="true"]')?.focus({preventScroll:true});
   }
- };
- picker.onkeydown=event=>{
-  if(event.key!=='Escape'||!picker.open)return;
-  event.preventDefault();
-  picker.open=false;
-  picker.querySelector('summary').focus();
  };
 }
 function accountOrder(users){
@@ -774,6 +838,7 @@ function showAccountPermissions(allUsers,order) {
  bindAccountOrdering(body,order,renderRows);
  $('#send-notification').onclick=()=>openNotificationComposer(allUsers,order.pinned);
  $('#active-notifications').onclick=openActiveNotifications;
+ $('#script-access').onclick=openScriptAccess;
  renderRows();
 }
 function configureAccountSearch(input, update) {
