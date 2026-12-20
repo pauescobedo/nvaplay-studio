@@ -4,7 +4,7 @@ function studioScroll(y=0){window.scrollTo({top:y,behavior:'instant'});requestAn
 function returnToCatalog(fromHome){restoringCatalog=true;fromHome?sections():catalog();restoringCatalog=false;studioScroll(returnScroll)}
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let noticeTimer;const notice=x=>{const el=$('#notice');clearTimeout(noticeTimer);el.textContent=x;if(!$('#workspace').hidden)noticeTimer=setTimeout(()=>el.textContent='',3500)};
-const studioApiBase=()=> 'https://nva-play-api.pau-escobedo04.workers.dev';
+const studioApiBase=()=>'https://nva-play-api.pau-escobedo04.workers.dev';
 async function api(data,path='/api/studio'){const r=await fetch(studioApiBase()+path,{method:data?'POST':'GET',headers:{authorization:'Bearer '+token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
 async function refresh(){db=await api()}
 function saveState(msg){const panel=$('#sidebar-save'),el=$('#save-state');panel.hidden=false;el.querySelector('span').textContent=msg;el.dataset.state=/^No guardado/.test(msg)?'error':/^Guardando/.test(msg)?'saving':/^Sin cambios pendientes$/.test(msg)?'saved':/pendientes|Completa/.test(msg)?'pending':'saved';$('#save-now').disabled=el.dataset.state==='saving'}
@@ -108,21 +108,80 @@ async function retryVideoRequest(task,signal){
   }
  }
 }
+async function measureStudioVideo(url){return api({key:url.slice(5)},studioVideoPath+'?action=measure')}
+function videoUploadFolder(container){
+ const editor=container.closest('form');
+ const title=editor.querySelector('.panel [name=title]').value.trim();
+ const section=editor.elements.saga_id;
+ const group=section.value?section.selectedOptions[0].textContent.trim():'';
+ const folder=[types[editor.elements.category.value]];
+ if(/^(?:the navies|naviesdad)$/i.test(title))folder.push('The Navies');
+ else if(group&&group!==title)folder.push(group);
+ if(title&&title!==folder[folder.length-1])folder.push(title);
+ const episode=container.closest('.episode-card');
+ if(episode){
+  const number=episode.querySelector('[name=number]').value;
+  folder.push((editor.querySelector('#episodepanel h2').textContent==='Actuaciones'?'Actuación ':'Episodio ')+number);
+ }else if(container.closest('#trailerrow'))folder.push('Tráilers');
+ return folder;
+}
+function confirmVideoDeletion(key,linked=false){
+ return new Promise(resolve=>{
+  const dialog=document.createElement('dialog');
+  dialog.className='studio-dialog video-delete-dialog';
+  dialog.innerHTML='<h2>¿Eliminar el vídeo de R2?</h2><p class="video-previous-path"></p><p></p><div class="line dialog-actions"><button type="button" class="sub" autofocus>Cancelar</button><button type="button" class="danger">Eliminar definitivamente</button></div>';
+  dialog.querySelector('p').textContent=key;
+  dialog.querySelector('p + p').textContent=(linked?'Se guardará la ficha sin este enlace. ':'')+'Si ninguna otra ficha utiliza el archivo, se borrará definitivamente de Cloudflare. Esta acción es irreversible.';
+  const [cancel,remove]=dialog.querySelectorAll('button');
+  cancel.onclick=()=>dialog.close();
+  remove.onclick=()=>dialog.close('delete');
+  dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue==='delete')};
+  document.body.append(dialog);
+  dialog.showModal();
+ });
+}
 function videoControls(container,selectVideo,getCurrentUrl){
  const controls=document.createElement('div');controls.className='video-source-controls';
- controls.innerHTML='<button type="button" class="sub">'+ico('upload')+' Subir vídeo</button><button type="button" class="sub">Seleccionar de R2</button>';
- const [upload,library]=controls.querySelectorAll('button');container.append(controls);
- const sync=()=>{const replacing=getCurrentUrl()?.startsWith('r2://');upload.innerHTML=ico('upload')+(replacing?' Sustituir vídeo':' Subir vídeo')};
+ controls.innerHTML='<button type="button" class="sub">'+ico('upload')+' Subir vídeo</button><button type="button" class="sub">Seleccionar de R2</button><button type="button" class="sub" hidden>Detectar duración</button><button type="button" class="danger" hidden>'+ico('trash')+' Eliminar de R2</button>';
+ const [upload,library,measure,remove]=controls.querySelectorAll('button');container.append(controls);
+ const sync=()=>{const replacing=getCurrentUrl()?.startsWith('r2://');upload.innerHTML=ico('upload')+(replacing?' Sustituir vídeo':' Subir vídeo');remove.hidden=measure.hidden=!replacing};
  container.addEventListener('input',sync);sync();
- upload.onclick=()=>openVideoUpload(selectVideo,getCurrentUrl(),sync);
- library.onclick=()=>openVideoLibrary(async video=>{const saved=await selectVideo(video);sync();return saved});
+ upload.onclick=()=>openVideoUpload(selectVideo,getCurrentUrl(),sync,videoUploadFolder(container));
+ remove.onclick=async()=>{
+  const url=getCurrentUrl();
+  if(!url.startsWith('r2://')||!await confirmVideoDeletion(url.slice(5),true)||getCurrentUrl()!==url)return;
+  const input=container.querySelector('[name=url],[name=trailer_url]');
+  const writer=activeWriter;
+  remove.disabled=true;
+  try{
+   input.value='';
+   writer.changed();
+   if(!await writer.flush()){
+    input.value=url;
+    writer.changed();
+    notice('No se pudo guardar la ficha. Se conserva el vídeo.');
+    return;
+   }
+   if(input.name==='trailer_url')container.querySelector('small')?.remove();
+   sync();
+   const result=await api({key:url.slice(5),resolve:true},studioVideoPath+'?action=delete');
+   notice(result.missing?'Enlace quitado. El vídeo ya no estaba en R2.':'Vídeo eliminado de R2.');
+  }catch(error){notice('Enlace quitado. '+error.message)}
+  finally{remove.disabled=false}
+ };
+ library.onclick=()=>openVideoLibrary(async video=>{if(!video.duration_seconds){try{video=await measureStudioVideo(video.url)}catch{}}const saved=await selectVideo(video);sync();return saved});
+ measure.onclick=async()=>{const url=getCurrentUrl();measure.disabled=true;notice('Detectando duración…');try{const video=await measureStudioVideo(url);if(!video.duration_seconds)return notice('No se pudo detectar la duración. Puedes introducirla manualmente.');if(getCurrentUrl()!==url)return;const saved=await selectVideo({...video,url});notice(saved?'Duración guardada':'Duración detectada. Guarda la ficha.')}catch(error){notice(error.message)}finally{measure.disabled=false}};
  return controls;
 }
-function openVideoUpload(selectVideo,previousUrl,refreshControls){
+function openVideoUpload(selectVideo,previousUrl,refreshControls,folder){
  const replacing=previousUrl?.startsWith('r2://');
  const dialog=document.createElement('dialog');dialog.className='studio-dialog video-upload-dialog';
  dialog.innerHTML='<h2>Subir vídeo a R2</h2><p>Selecciona el archivo entero. Studio lo subirá y vinculará cuando termine.</p><input type="file" accept=".mp4,.m4v,.mov,.webm,.mkv"><div class="video-upload-progress" hidden><progress max="100" value="0"></progress><p role="status" aria-live="polite"></p></div><div class="line dialog-actions"><button type="button" class="sub">Cancelar</button><button type="button" class="primary" disabled>Subir vídeo</button></div>';
  document.body.append(dialog);const input=dialog.querySelector('input'),panel=dialog.querySelector('.video-upload-progress'),progress=panel.querySelector('progress'),status=panel.querySelector('p'),[cancel,start]=dialog.querySelectorAll('button');
+ const destination=document.createElement('small');
+ destination.className='video-previous-path';
+ destination.textContent='Studio / '+folder.join(' / ');
+ input.before(destination);
  let deletePrevious=null;
  if(replacing){dialog.querySelector('h2').textContent='Sustituir vídeo en R2';start.textContent='Sustituir vídeo';const label=document.createElement('label');label.className='video-replacement-option';deletePrevious=document.createElement('input');deletePrevious.type='checkbox';deletePrevious.checked=true;const text=document.createElement('span');text.textContent='Eliminar el archivo anterior de R2 después de vincular el nuevo (si ninguna otra ficha lo utiliza).';label.append(deletePrevious,text);input.after(label);const path=document.createElement('small');path.className='video-previous-path';path.textContent=previousUrl.slice(5);label.after(path)}
  let busy=false,controller=null;
@@ -139,7 +198,7 @@ function openVideoUpload(selectVideo,previousUrl,refreshControls){
   try{
    const duration=await readVideoDuration(file);if(signal.aborted)throw Error('Cancelado');
    // Avoid retrying creation: a lost response could create a second unused upload.
-   session=await videoUploadRequest('start',null,{name:file.name,size:file.size,duration},signal);
+   session=await videoUploadRequest('start',null,{name:file.name,size:file.size,duration,folder},signal);
    const total=Math.ceil(file.size/session.partSize),parts=[];let next=0,uploaded=0;
    const transfer=async()=>{
     while(next<total){
@@ -163,6 +222,7 @@ function openVideoUpload(selectVideo,previousUrl,refreshControls){
     try{const result=await api({key:previousUrl.slice(5),resolve:true},studioVideoPath+'?action=delete');message=result.missing?'Vídeo sustituido. El archivo anterior ya no estaba en R2.':'Vídeo sustituido y archivo anterior eliminado de R2.'}
     catch(error){message='Vídeo nuevo vinculado. Archivo anterior conservado: '+error.message}
    }else if(removeOld&&!saved)message='Vídeo subido. El archivo anterior se conserva hasta que guardes correctamente.';
+   if(!video.duration_seconds&&saved)message+=' No se pudo detectar su duración.';
    close();notice(message);
   }catch(error){
    if(session&&!completed){try{await videoUploadRequest('abort',session)}catch{}}
@@ -190,7 +250,7 @@ function openVideoLibrary(selectVideo){
     const info=document.createElement('small');info.textContent=(video.size/1048576).toFixed(1)+' MB'+(video.duration_seconds?' · '+videoDurationLabel(video.duration_seconds):'');
     button.append(name,info);button.onclick=async()=>{close();const saved=await selectVideo(video);notice(saved?'Vídeo vinculado':'Guarda la ficha para vincular el vídeo.')};
     const row=document.createElement('div');row.className='video-library-row';const remove=document.createElement('button');remove.type='button';remove.className='sub video-library-delete';remove.title='Eliminar de R2';remove.setAttribute('aria-label','Eliminar '+video.key+' de R2');remove.innerHTML=ico('trash');
-    remove.onclick=async()=>{if(!confirm('¿Eliminar definitivamente de R2 el vídeo '+video.key+'? Solo se eliminará si ninguna ficha lo utiliza.'))return;remove.disabled=button.disabled=true;try{await api({key:video.key},studioVideoPath+'?action=delete');row.remove();status.textContent='Vídeo eliminado de R2.'}catch(error){status.textContent=error.message;remove.disabled=button.disabled=false}};
+    remove.onclick=async()=>{if(!await confirmVideoDeletion(video.key))return;remove.disabled=button.disabled=true;try{await api({key:video.key},studioVideoPath+'?action=delete');row.remove();status.textContent='Vídeo eliminado de R2.'}catch(error){status.textContent=error.message;remove.disabled=button.disabled=false}};
     row.append(button,remove);list.append(row);
    }
    status.textContent=!list.children.length&&!cursor?'No hay vídeos en esa ruta.':'';more.hidden=!cursor;
@@ -224,7 +284,7 @@ function episodeRow(e={}){
  d.querySelector('.episode-upload').onclick=async ev=>{let b=ev.currentTarget,file=d.querySelector('.episode-file').files[0];if(!file)return notice('Selecciona una imagen');if(file.size>10*1024*1024)return notice('Máximo 10 MB');b.dataset.uploading='1';b.updateUpload();try{url.value=(await api(await webpUpload(file),'/api/studio/upload')).url;d.querySelector('.episode-file').value='';sync();writer.changed()}catch(e){notice(e.message)}finally{delete b.dataset.uploading;b.updateUpload()}};
  visibility()
 }
-const trailerRow=$('#trailerrow'),addTrailer=$('#addtrailer');trailerRow.innerHTML='<div class="grid panel">'+field('trailer_url','Enlace al tráiler',t.trailer_url,'text')+(t.trailer_duration_seconds?'<small>Duración real: '+Math.floor(t.trailer_duration_seconds/60)+' min. '+Math.round(t.trailer_duration_seconds%60)+' s</small>':'')+'<button type="button" class="sub">Quitar tráiler</button></div>';function toggleTrailer(show){trailerRow.hidden=!show;addTrailer.hidden=show}toggleTrailer(!!t.trailer_url);addTrailer.onclick=()=>{toggleTrailer(true);f.elements.trailer_url.focus()};trailerRow.querySelector('button').onclick=()=>{f.elements.trailer_url.value='';toggleTrailer(false);writer.changed()};videoControls(trailerRow.firstElementChild,async video=>{f.elements.trailer_url.value=video.url;let duration=trailerRow.querySelector('small');if(!duration){duration=document.createElement('small');trailerRow.firstElementChild.append(duration)}duration.textContent=video.duration_seconds?'Duración real: '+videoDurationLabel(video.duration_seconds):'';writer.changed();return writer.flush()},()=>f.elements.trailer_url.value);uniqueSources(videos).forEach(v=>videoRow(v));if(!$('#videos').children.length&&type.value!=='series')videoRow({});episodes.forEach(episodeRow);$('#addvideo').onclick=()=>{const list=$('#videos');videoRow({},list,![...list.children].some(x=>x.querySelector('[name=provider]').value==='r2'));writer.changed()};$('#addepisode').onclick=()=>{episodeRow();writer.changed()};f.querySelectorAll('[data-send]').forEach(b=>b.onclick=async()=>{let file=f.querySelector('[data-upload="'+b.dataset.send+'"]').files[0];if(!file)return notice('Selecciona una imagen');if(file.size>10*1024*1024)return notice('Máximo 10 MB');b.dataset.uploading='1';b.updateUpload();try{let result=await api(await webpUpload(file),'/api/studio/upload');f.elements[b.dataset.send].value=result.url;f.querySelector('[data-upload="'+b.dataset.send+'"]').value='';showCover();writer.changed()}catch(e){notice(e.message)}finally{delete b.dataset.uploading;b.updateUpload()}});
+const trailerRow=$('#trailerrow'),addTrailer=$('#addtrailer');trailerRow.innerHTML='<div class="grid panel">'+field('trailer_url','Enlace al tráiler',t.trailer_url,'text')+(t.trailer_duration_seconds?'<small>Duración real: '+Math.floor(t.trailer_duration_seconds/60)+' min. '+Math.round(t.trailer_duration_seconds%60)+' s</small>':'')+'<button type="button" class="sub">Quitar tráiler</button></div>';function toggleTrailer(show){trailerRow.hidden=!show;addTrailer.hidden=show}toggleTrailer(!!t.trailer_url);addTrailer.onclick=()=>{toggleTrailer(true);f.elements.trailer_url.focus()};trailerRow.querySelector('button').onclick=()=>{f.elements.trailer_url.value='';trailerRow.querySelector('small')?.remove();toggleTrailer(false);f.elements.trailer_url.dispatchEvent(new Event('input',{bubbles:true}))};videoControls(trailerRow.firstElementChild,async video=>{f.elements.trailer_url.value=video.url;let duration=trailerRow.querySelector('small');if(!duration){duration=document.createElement('small');trailerRow.firstElementChild.append(duration)}duration.textContent=video.duration_seconds?'Duración real: '+videoDurationLabel(video.duration_seconds):'';writer.changed();return writer.flush()},()=>f.elements.trailer_url.value);uniqueSources(videos).forEach(v=>videoRow(v));if(!$('#videos').children.length&&type.value!=='series')videoRow({});episodes.forEach(episodeRow);$('#addvideo').onclick=()=>{const list=$('#videos');videoRow({},list,![...list.children].some(x=>x.querySelector('[name=provider]').value==='r2'));writer.changed()};$('#addepisode').onclick=()=>{episodeRow();writer.changed()};f.querySelectorAll('[data-send]').forEach(b=>b.onclick=async()=>{let file=f.querySelector('[data-upload="'+b.dataset.send+'"]').files[0];if(!file)return notice('Selecciona una imagen');if(file.size>10*1024*1024)return notice('Máximo 10 MB');b.dataset.uploading='1';b.updateUpload();try{let result=await api(await webpUpload(file),'/api/studio/upload');f.elements[b.dataset.send].value=result.url;f.querySelector('[data-upload="'+b.dataset.send+'"]').value='';showCover();writer.changed()}catch(e){notice(e.message)}finally{delete b.dataset.uploading;b.updateUpload()}});
 f.querySelectorAll('[name=intro_duration],[name=intro_start]').forEach(el=>{el.min=0;el.step='any'});
 const normalizeVideo=v=>{const url=String(v.url||'').trim();return {...v,provider:v.provider||'r2',url:v.provider==='r2'&&url&&!/^[a-z][a-z0-9+.-]*:/i.test(url)?'r2://'+url.replace(/^\/+/, ''):url}};
 const read=d=>Object.fromEntries([...d.querySelectorAll('input[name],select[name],textarea[name]')].map(el=>[el.name,el.type==='checkbox'?Number(el.checked):el.type==='number'?(el.value===''?null:Number(el.value)):el.value]));

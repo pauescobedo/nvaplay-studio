@@ -369,3 +369,6 @@ input:not([type=checkbox]):not([type=radio]):focus-visible,textarea:focus-visibl
 .video-library-row{display:flex;gap:6px;min-width:0;align-items:center}
 .video-library-row .video-library-choice{flex:1;min-width:0}
 .video-library-delete{flex:none;padding:9px;color:#ed9191}
+
+.video-source-controls button[hidden]{display:none}
+.video-delete-dialog p{line-height:1.45}
