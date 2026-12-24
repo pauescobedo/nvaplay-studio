@@ -390,3 +390,13 @@ input:not([type=checkbox]):not([type=radio]):focus-visible,textarea:focus-visibl
  .video-source-header{justify-content:flex-start}
  .video-source-header .source-order{flex-basis:100%}
 }
+
+.studio-dialog.play-sessions{width:min(560px,94vw);max-height:85dvh}
+.play-sessions>.line{justify-content:space-between}
+.play-sessions h2{margin:0}
+.play-sessions .session-rows section{display:grid;gap:6px;border-top:1px solid #ffffff20;padding:16px 0;overflow-wrap:anywhere}
+.play-sessions small{color:#babcc5;font-size:15px}
+.play-sessions .line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.play-sessions section .line{margin-top:8px}
+.play-sessions [role=alert]{color:#ff8585}
+.play-sessions input{width:100%}

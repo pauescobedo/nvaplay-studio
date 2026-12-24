@@ -1120,6 +1120,55 @@ function drawGuestTabs(context,selected) {
  }
  content.querySelector('#account-editor').before(tabs);
 }
+async function managePlaySessions(user){
+ const dialog=document.createElement('dialog');
+ dialog.className='studio-dialog play-sessions';
+ dialog.setAttribute('aria-labelledby','sessions-heading');
+ dialog.innerHTML='<div class="line"><h2 id="sessions-heading">Sesiones de NVA Play</h2><button class="sub" autofocus>Volver</button></div><p></p><div class="session-rows" aria-live="polite">Cargando sesiones…</div>';
+ dialog.querySelector('p').textContent=user.display_name||user.username;
+ dialog.querySelector('button').onclick=()=>dialog.close();
+ dialog.onclose=()=>dialog.remove();
+ document.body.append(dialog);dialog.showModal();
+ const list=dialog.querySelector('.session-rows');
+ const send=(action,extra={})=>api({action,id:user.id,...extra},'/api/studio/sessions');
+ try{
+  const {devices}=await send('list-sessions');
+  if(!Array.isArray(devices))throw Error('Actualiza el Worker para gestionar sesiones.');
+  function render(){
+   list.textContent=devices.length?'':'No hay sesiones abiertas.';
+   for(const device of devices){
+    const row=document.createElement('section');
+    const date=new Date(device.created.replace(' ','T')+'Z').toLocaleString('es-ES',{dateStyle:'medium',timeStyle:'short'});
+    row.innerHTML='<strong>'+esc(device.label||device.kind)+'</strong>'+(device.label?'<small>'+esc(device.kind)+'</small>':'')+'<small>Inicio de sesión el '+esc(date)+'</small><div class="line"><button class="sub">Cambiar nombre</button><button class="danger">Cerrar sesión</button></div>';
+    list.append(row);
+    const [rename,revoke]=row.querySelectorAll('button');
+    function edit(close){
+     const form=document.createElement('form');
+     form.innerHTML=(close?'<p>¿Cerrar esta sesión? El usuario tendrá que volver a iniciar sesión en este dispositivo.</p>':'<label>Nombre de la sesión<input maxlength="40" autocomplete="off"></label>')+'<div class="line"><button type="button" class="sub">Cancelar</button><button type="submit" class="'+(close?'danger':'')+'">'+(close?'Cerrar sesión':'Guardar')+'</button></div><small role="alert"></small>';
+     row.querySelector('.line').replaceWith(form);
+     const input=form.querySelector('input'),cancel=form.querySelector('button');
+     cancel.onclick=render;
+     if(input){input.value=device.label;input.placeholder=device.kind;input.focus()}else cancel.focus();
+     form.onsubmit=async event=>{
+      event.preventDefault();
+      if(list.hasAttribute('inert'))return;
+      list.inert=true;
+      try{
+       const label=input?.value.trim();
+       await send(close?'revoke-session':'rename-session',{session:device.id,label});
+       if(close)devices.splice(devices.indexOf(device),1);else device.label=label;
+       render();
+      }catch(error){form.querySelector('[role=alert]').textContent=error.message}
+      finally{list.inert=false}
+     };
+    }
+    rename.onclick=()=>edit(false);revoke.onclick=()=>edit(true);
+   }
+  }
+  render();
+ }catch(error){list.textContent=error.message}
+}
+
 function editAccount(u,context=null){
  returnScroll=window.scrollY;
  studioScroll();
@@ -1130,6 +1179,7 @@ function editAccount(u,context=null){
  if(!u.id&&!child)options.push(['guest','Visitante']);
  const colorNames=['Gris','Rojo','Marrón','Naranja','Rosa','Lila','Azul oscuro','Azul claro','Turquesa','Verde oscuro','Verde claro','Amarillo'];
  content.innerHTML=`<div class="toolbar"><h1>${u.id?(child?'Editar subcuenta':'Editar cuenta'):(child?'Nueva subcuenta':'Nueva cuenta')}</h1>
+ ${u.id&&(!u.guest_group&&u.role!=='guest'||child)?'<button type="button" class="sub" id="manage-sessions">Sesiones</button>':''}
  <button type="button" class="danger" id="delete-account" ${u.id?'':'hidden'}>${child?'Eliminar subcuenta':'Eliminar cuenta'}</button>
  <button type="button" class="sub" id="back-account">Volver</button></div>
  <form id="account-editor" class="account-form">
@@ -1152,6 +1202,7 @@ function editAccount(u,context=null){
  <div id="access-list">${['movie','series','special'].map(category=>'<fieldset><legend>'+types[category]+'</legend>'+titles.filter(t=>t.category===category).map(t=>'<label class="permission-row"><input type="checkbox" name="access" value="'+esc(t.id)+'" '+(t.public_playback?'checked disabled data-public':u.access==null&&!child||u.access?.includes(t.id)?'checked':'')+'> '+esc(t.title)+(t.public_playback?' (pública)':'')+'</label>').join('')+'</fieldset>').join('')}</div>
  </section></form>`;
  const f=$('#account-editor');
+ content.querySelector('#manage-sessions')?.addEventListener('click',()=>managePlaySessions(u));
  const role=f.elements.role,password=f.elements.password,managed=f.elements.managed,scriptAccess=f.elements.script_access;
  const all=$('#all-access'),accessList=$('#access-list'),permissions=$('#permissions');
  const productionOptions=[...accessList.querySelectorAll('[name=access]:not([data-public])')];
