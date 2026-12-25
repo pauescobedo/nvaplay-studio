@@ -1137,6 +1137,15 @@ async function managePlaySessions(user){
   function render(){
    list.textContent=devices.length?'':'No hay sesiones abiertas.';
    for(const device of devices){
+    const [mode,platform]=device.kind.split(' · ');
+    const source=platform||mode;
+    const mobile=mode==='App móvil'||mode==='Web móvil';
+    const tv=/Android TV|Google TV/i.test(source)||mode==='Televisión';
+    const system=tv?'Android TV':/MacBook/i.test(source)?'MacBook':
+     /iMac|Mac mini|Mac Studio|Mac Pro/i.test(source)?'Mac':
+     source==='Mac'?(mobile?'iPad':'Apple Mac'):source;
+    const channel=tv||mode.startsWith('App')?'App':'Navegador';
+    device.kind=system==='Navegador'?channel:system+(platform||tv?' | '+channel:'');
     const row=document.createElement('section');
     const date=new Date(device.created.replace(' ','T')+'Z').toLocaleString('es-ES',{dateStyle:'medium',timeStyle:'short'});
     row.innerHTML='<strong>'+esc(device.label||device.kind)+'</strong>'+(device.label?'<small>'+esc(device.kind)+'</small>':'')+'<small>Inicio de sesión el '+esc(date)+'</small><div class="line"><button class="sub">Cambiar nombre</button><button class="danger">Cerrar sesión</button></div>';
