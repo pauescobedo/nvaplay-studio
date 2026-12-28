@@ -381,7 +381,15 @@ input:not([type=checkbox]):not([type=radio]):focus-visible,textarea:focus-visibl
 .video-library-delete{flex:none;padding:9px;color:#ed9191}
 
 .video-source-controls button[hidden]{display:none}
-.video-delete-dialog p{line-height:1.45}
+.studio-confirmation{
+ width:min(440px,calc(100% - 32px));box-sizing:border-box;padding:22px;
+ border:1px solid #3a3b42;border-radius:14px;background:#1a1b20;color:#fff;box-shadow:0 12px 40px #0009
+}
+.studio-confirmation::backdrop{background:#000a}
+.studio-confirmation h2{margin:0 0 8px;font-size:23px}
+.studio-confirmation p{margin:0 0 8px;color:#d0d1d6;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
+.studio-confirmation .dialog-actions{justify-content:flex-end}
+.studio-confirmation button{width:auto}
 
 #videos>.source-row,.episode-sources>.source-row{
  grid-template-columns:minmax(0,1fr) minmax(0,2fr);
