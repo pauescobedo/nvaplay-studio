@@ -427,3 +427,12 @@ input:not([type=checkbox]):not([type=radio]):focus-visible,textarea:focus-visibl
 .play-sessions section .line{margin-top:8px}
 .play-sessions [role=alert]{color:#ff8585}
 .play-sessions input{width:100%}
+
+.vertical-episode .episode-image{grid-template-columns:minmax(105px,160px) minmax(0,1fr)}
+.vertical-episode .episode-preview{aspect-ratio:9/16;width:100%;height:auto;min-height:0}
+.vertical-episode .episode-preview img{min-height:0;min-width:0}
+.vertical-episode label small{font-weight:400;color:#b9bbc4}
+@media(max-width:620px){
+ .vertical-episode .episode-image{grid-template-columns:1fr}
+ .vertical-episode .episode-preview{max-width:145px}
+}
