@@ -5,16 +5,14 @@ function returnToCatalog(fromHome){restoringCatalog=true;fromHome?sections():cat
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let noticeTimer;const notice=x=>{const el=$('#notice');clearTimeout(noticeTimer);el.textContent=x;if(!$('#workspace').hidden)noticeTimer=setTimeout(()=>el.textContent='',3500)};
 
-let apiOrigin='https://api.nvaplay.es';
-const legacyApiOrigin='https://nva-play-api.pau-escobedo04.workers.dev';
+const apiOrigin='https://api.nvaplay.es';
+const fallbackApiOrigin='https://nva-play-api.pauescobedo.workers.dev';
 async function fetchApi(path,options){
- const origin=apiOrigin;
- try{return await fetch(origin+path,options)}
- catch(error){
-  if(origin===legacyApiOrigin||options.method==='POST'||options.signal?.aborted)throw error;
-  const response=await fetch(legacyApiOrigin+path,options);
-  apiOrigin=legacyApiOrigin;
-  return response;
+ try{
+  return await fetch(apiOrigin+path,options);
+ }catch(error){
+  if(options?.method==='POST'||options?.signal?.aborted)throw error;
+  return fetch(fallbackApiOrigin+path,options);
  }
 }
 async function api(data,path='/api/studio'){const r=await fetchApi(path,{method:data?'POST':'GET',headers:{authorization:'Bearer '+token,'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
