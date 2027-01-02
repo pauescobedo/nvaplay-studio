@@ -1695,7 +1695,7 @@ async function webpUpload(file,landscape=false){
  try{
   const width=bitmap.width;
   const height=landscape&&bitmap.height>width?width*9/16:bitmap.height;
-  const top=(bitmap.height-height)/2;
+  const top=(bitmap.height-height)*0.6;
   const scale=Math.min(1,1920/Math.max(width,height));
   const canvas=document.createElement('canvas');
   canvas.width=Math.max(1,Math.round(width*scale));
