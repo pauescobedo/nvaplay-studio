@@ -85,7 +85,25 @@ function artworkControls(anchor,input,preview,getWriter){
  button('Seleccionar de R2','sub',async()=>{
  const d=document.createElement('dialog');d.className='studio-dialog artwork-library';d.innerHTML='<h2>Portadas de R2</h2><p>Selecciona una portada existente.</p><div class="artwork-library-grid"></div><p class="artwork-status" role="status">Cargando…</p><div class="line dialog-actions"><button type="button" class="sub artwork-more" hidden>Ver más</button><button type="button" class="sub artwork-close">Cerrar</button></div>';document.body.append(d);d.addEventListener('close',()=>d.remove());d.querySelector('.artwork-close').onclick=()=>d.close();d.showModal();
  let cursor=null;const more=d.querySelector('.artwork-more'),status=d.querySelector('.artwork-status'),grid=d.querySelector('.artwork-library-grid');
- const load=async()=>{more.disabled=true;try{let page;try{page=await api(undefined,'/api/studio/images'+(cursor?'?cursor='+encodeURIComponent(cursor):''));}catch(e){if(cursor)throw e;const urls=[...new Set(db.art.map(a=>a.url).filter(u=>/\/api\/images\/[a-f0-9]{64}\.(webp|jpg|png|gif)$/.test(u||'')))];if(!urls.length)throw e;page={images:urls.map(url=>({url,key:url.split('/').pop()})),cursor:null};}for(const a of page.images){const b=document.createElement('button');b.type='button';b.className='sub artwork-choice';const img=document.createElement('img');img.loading='lazy';img.src=a.url;img.alt='Portada existente';const match=db.art.find(x=>x.url===a.url);const label=document.createElement('span');const ep=match?.episode_id&&db.episodes.find(e=>e.id===match.episode_id),production=db.titles.find(t=>t.id===(ep?.title_id||match?.title_id));label.textContent=ep?studioEpisodeLabel(ep):production?.title||'Portada sin asignar';label.title=ep?(production?.title?production.title+' · ':'')+studioEpisodeLabel(ep):label.textContent;b.append(img,label);b.onclick=()=>{input.value=a.url;preview();const w=getWriter();w.changed();d.close();void w.flush()};grid.append(b)}cursor=page.cursor;more.hidden=!cursor;status.textContent=grid.children.length?'':'No hay portadas disponibles';}catch(e){status.textContent=e.message}finally{more.disabled=false}};more.onclick=load;await load();
+ const load=async()=>{more.disabled=true;try{let page;try{page=await api(undefined,'/api/studio/images'+(cursor?'?cursor='+encodeURIComponent(cursor):''));}catch(e){if(cursor)throw e;const urls=[...new Set(db.art.map(a=>a.url).filter(u=>/\/api\/images\/[a-f0-9]{64}\.(webp|jpg|png|gif)$/.test(u||'')))];if(!urls.length)throw e;page={images:urls.map(url=>({url,key:url.split('/').pop()})),cursor:null};}for(const a of page.images){const b=document.createElement('button');b.type='button';b.className='sub artwork-choice';const img=document.createElement('img');img.loading='lazy';img.src=a.url;img.alt='Portada existente';const match=db.art.find(x=>x.url===a.url);const label=document.createElement('span');const ep=match?.episode_id&&db.episodes.find(e=>e.id===match.episode_id),production=db.titles.find(t=>t.id===(ep?.title_id||match?.title_id));label.textContent=ep?studioEpisodeLabel(ep):production?.title||'Portada sin asignar';label.title=ep?(production?.title?production.title+' · ':'')+studioEpisodeLabel(ep):label.textContent;b.append(img,label);b.onclick=async()=>{
+  if(grid.inert)return;
+  grid.inert=true;
+  try{
+   let url=a.url;
+   if(!img.naturalWidth)await img.decode();
+   if(img.naturalHeight>img.naturalWidth){
+    status.textContent='Preparando el recorte 16:9…';
+    const response=await fetch(a.url,{cache:'reload'});
+    if(!response.ok)throw Error('No se pudo leer la portada de R2.');
+    const cropped=await webpUpload(await response.blob(),true);
+    if(!d.open)return;
+    url=(await api(cropped,'/api/studio/upload')).url;
+   }
+   if(!d.open)return;
+   input.value=url;preview();const w=getWriter();w.changed();d.close();void w.flush();
+  }catch(error){status.textContent=error.message}
+  finally{grid.inert=false}
+ };grid.append(b)}cursor=page.cursor;more.hidden=!cursor;status.textContent=grid.children.length?'':'No hay portadas disponibles';}catch(e){status.textContent=e.message}finally{more.disabled=false}};more.onclick=load;await load();
  });
  button('Eliminar de R2','danger',async ev=>{
  const b=ev.currentTarget;let key;try{key=new URL(input.value).pathname.match(/^\/api\/images\/([a-f0-9]{64}\.(?:webp|jpg|png|gif))$/)?.[1]}catch{}if(!key)return notice('Esta portada no está en R2');
@@ -347,16 +365,13 @@ updateIntroFields(f.querySelector('.panel'));
 function updateEpisodeFormat(card){
  updateIntroFields(card);
  const seriesVertical=!!f.elements.vertical?.checked;
+ card.classList.toggle('vertical-series-episode',seriesVertical);
  const horizontal=card.querySelector('[name=horizontal_episode]');
  if(horizontal)horizontal.closest('label').hidden=!seriesVertical;
- const vertical=seriesVertical&&!horizontal?.checked;
- card.classList.toggle('vertical-episode',vertical);
  const input=card.querySelector('[name=original_air_date]');
  if(input)input.closest('label').hidden=!seriesVertical;
- const image=card.querySelector('[name=episode_backdrop]');
- image.closest('label').firstChild.textContent=vertical?'Portada vertical (9:16)':'Imagen horizontal (16:9)';
  const preview=card.querySelector('.episode-preview');
- if(!preview.querySelector('img'))preview.textContent=vertical?'9:16':'16:9';
+ if(!preview.querySelector('img'))preview.textContent='16:9';
 }
 f.elements.vertical?.addEventListener('change',()=>{
  updateIntroFields(f.querySelector('.panel'));
@@ -386,7 +401,7 @@ function episodeRow(e={}){
  [st,dt,title,number,url,featured].forEach(x=>x.addEventListener('input',sync));sync();
  d.querySelector('.episode-remove').onclick=async()=>{if(!d.dataset.persisted){d.remove();writer.changed();return}if(await confirmStudio('¿Archivar el episodio?','Dejará de aparecer en NVA Play al guardar.','Archivar')){st.value='archived';sync();d.open=false;writer.changed()}};
  artworkControls(d.querySelector('.episode-cover-remove'),url,sync,()=>writer);d.querySelector('.episode-cover-remove').onclick=()=>{url.value='';d.querySelector('.episode-file').value='';d.querySelector('.episode-upload').updateUpload();sync();writer.changed()};
- d.querySelector('.episode-upload').onclick=async ev=>{let b=ev.currentTarget,file=d.querySelector('.episode-file').files[0];if(!file)return notice('Selecciona una imagen');if(file.size>10*1024*1024)return notice('Máximo 10 MB');b.dataset.uploading='1';b.updateUpload();try{url.value=(await api(await webpUpload(file,!d.classList.contains('vertical-episode')),'/api/studio/upload')).url;d.querySelector('.episode-file').value='';sync();writer.changed()}catch(e){notice(e.message)}finally{delete b.dataset.uploading;b.updateUpload()}};
+ d.querySelector('.episode-upload').onclick=async ev=>{let b=ev.currentTarget,file=d.querySelector('.episode-file').files[0];if(!file)return notice('Selecciona una imagen');if(file.size>10*1024*1024)return notice('Máximo 10 MB');b.dataset.uploading='1';b.updateUpload();try{url.value=(await api(await webpUpload(file,true),'/api/studio/upload')).url;d.querySelector('.episode-file').value='';sync();writer.changed()}catch(e){notice(e.message)}finally{delete b.dataset.uploading;b.updateUpload()}};
  visibility()
 }
 const trailerRow=$('#trailerrow'),addTrailer=$('#addtrailer');trailerRow.innerHTML='<div class="grid panel">'+field('trailer_url','Enlace al tráiler',t.trailer_url,'text')+(t.trailer_duration_seconds?'<small>Duración real: '+Math.floor(t.trailer_duration_seconds/60)+' min. '+Math.round(t.trailer_duration_seconds%60)+' s</small>':'')+'<button type="button" class="sub source-remove">Quitar tráiler</button></div>';function toggleTrailer(show){trailerRow.hidden=!show;addTrailer.hidden=show}toggleTrailer(!!t.trailer_url);addTrailer.onclick=()=>{toggleTrailer(true);f.elements.trailer_url.focus()};trailerRow.querySelector('button').onclick=()=>{f.elements.trailer_url.value='';trailerRow.querySelector('small')?.remove();toggleTrailer(false);f.elements.trailer_url.dispatchEvent(new Event('input',{bubbles:true}))};videoControls(trailerRow.firstElementChild,async video=>{f.elements.trailer_url.value=video.url;let duration=trailerRow.querySelector('small');if(!duration){duration=document.createElement('small');trailerRow.querySelector('.video-source-controls').before(duration)}duration.textContent=video.duration_seconds?'Duración real: '+videoDurationLabel(video.duration_seconds):'';writer.changed();return writer.flush()},()=>f.elements.trailer_url.value);uniqueSources(videos).forEach(v=>videoRow(v));if(!$('#videos').children.length&&type.value!=='series')videoRow({});episodes.forEach(episodeRow);$('#addvideo').onclick=()=>{const list=$('#videos');videoRow({},list,![...list.children].some(x=>x.querySelector('[name=provider]').value==='r2'));writer.changed()};$('#addepisode').onclick=()=>{episodeRow();writer.changed()};f.querySelectorAll('[data-send]').forEach(b=>b.onclick=async()=>{let file=f.querySelector('[data-upload="'+b.dataset.send+'"]').files[0];if(!file)return notice('Selecciona una imagen');if(file.size>10*1024*1024)return notice('Máximo 10 MB');b.dataset.uploading='1';b.updateUpload();try{let result=await api(await webpUpload(file,true),'/api/studio/upload');f.elements[b.dataset.send].value=result.url;f.querySelector('[data-upload="'+b.dataset.send+'"]').value='';showCover();writer.changed()}catch(e){notice(e.message)}finally{delete b.dataset.uploading;b.updateUpload()}});
@@ -399,6 +414,11 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 let baseline=t.id?snapshot():null,editorSaved=false;
 const writer=autoWriter(async()=>{const current=snapshot(),title=current.title,episodeNodes=[...$('#episodes').children];
  for(const item of [{...title,videos:current.videos},...current.episodes]){
+  const saved=item.id===title.id?baseline?.title:baseline?.episodes.find(e=>e.id===item.id);
+  if(item.status==='scheduled'&&item.publish_at&&Date.parse(item.publish_at)<=Date.now()&&
+     (saved?.status!=='scheduled'||saved.publish_at!==item.publish_at)){
+   throw Error('La fecha de publicación de '+item.title+' ya pasó. Revisa el año y la hora.');
+  }
   if(item.status==='scheduled'&&!item.publish_at)throw Error('Selecciona el día de publicación de '+item.title+'.');
   if(!item.simultaneous)continue;
   if(!item.publish_at||item.upcoming||!item.videos[0]?.url?.startsWith('r2://'))throw Error('Estreno simultáneo de '+item.title+' — selecciona fecha y usa un vídeo principal de R2. Para series, programa cada episodio.');

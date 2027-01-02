@@ -428,11 +428,16 @@ input:not([type=checkbox]):not([type=radio]):focus-visible,textarea:focus-visibl
 .play-sessions [role=alert]{color:#ff8585}
 .play-sessions input{width:100%}
 
-.vertical-episode .episode-image{grid-template-columns:minmax(105px,160px) minmax(0,1fr)}
-.vertical-episode .episode-preview{aspect-ratio:9/16;width:100%;height:auto;min-height:0}
-.vertical-episode .episode-preview img{min-height:0;min-width:0}
-.vertical-episode label small{font-weight:400;color:#b9bbc4}
-@media(max-width:620px){
- .vertical-episode .episode-image{grid-template-columns:1fr}
- .vertical-episode .episode-preview{max-width:145px}
+
+.episode-preview,.cover-preview{position:relative;overflow:hidden}
+.episode-preview img,.cover-preview img{
+ position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center
 }
+.vertical-series-episode .episode-fields{gap:20px;padding:clamp(16px,2.4vw,28px)}
+.vertical-series-episode .episode-fields>.grid{gap:14px 18px;align-items:start}
+.vertical-series-episode .publication-settings{grid-column:1/-1}
+.vertical-series-episode .episode-image,.vertical-series-episode .episode-sources{
+ padding-top:16px;border-top:1px solid #ffffff15
+}
+.vertical-series-episode .episode-image input{min-width:0;width:100%}
+.vertical-series-episode .episode-image .artwork-actions{gap:8px}
