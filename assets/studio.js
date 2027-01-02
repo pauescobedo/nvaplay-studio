@@ -336,6 +336,7 @@ function uniqueSources(rows){const seen=new Set();return rows.filter(v=>{const k
 function sourceProvider(v){return v.url?.startsWith('r2://')?'r2':/drive\.google\.com/i.test(v.url||'')?'drive':/youtube\.com|youtu\.be/i.test(v.url||'')?'youtube':v.provider&&v.provider!=='r2'?v.provider:v.url?'direct':'r2'}
 function updateSources(list){[...list.children].forEach((d,i)=>{d.querySelector('.source-order').textContent=i===0?'Servidor principal':'Alternativo '+i;d.querySelector('.source-primary').hidden=i===0})}
 function videoRow(v={},list=$('#videos'),first=false){const d=document.createElement('div');d.className='grid panel source-row';d.innerHTML='<strong class="source-order"></strong>'+select('provider','Proveedor',sourceProvider(v),providers)+field('url','Ruta o enlace del vídeo',v.url,'text')+'<button type="button" class="sub source-primary"></button><button type="button" class="sub source-remove"></button>';d.querySelector('.source-remove').onclick=()=>{d.remove();updateSources(list);writer.changed()};d.querySelector('.source-primary').onclick=()=>{list.prepend(d);updateSources(list);writer.changed()};videoControls(d,async video=>{d.querySelector('[name=provider]').value='r2';d.querySelector('[name=url]').value=video.url;if(d===list.firstElementChild&&video.duration_seconds){const duration=list.closest('.episode-card')?.querySelector('[name=duration]')||f.querySelector('.panel [name=duration]');duration.value=videoDurationLabel(video.duration_seconds)}writer.changed();return writer.flush()},()=>d.querySelector('[name=url]').value);if(first)list.prepend(d);else list.append(d);updateSources(list)}
+if(f.elements.vertical?.checked)$('#addepisode').textContent='+ Episodio vertical';
 function updateEpisodeFormat(card){
  const vertical=!!f.elements.vertical?.checked;
  card.classList.toggle('vertical-episode',vertical);
@@ -347,6 +348,7 @@ function updateEpisodeFormat(card){
  if(!preview.querySelector('img'))preview.textContent=vertical?'9:16':'16:9';
 }
 f.elements.vertical?.addEventListener('change',()=>{
+ $('#addepisode').textContent=f.elements.vertical.checked?'+ Episodio vertical':'+ Episodio';
  for(const card of $('#episodes').children)updateEpisodeFormat(card);
 });
 function episodeRow(e={}){
